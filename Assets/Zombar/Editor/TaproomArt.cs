@@ -122,6 +122,8 @@ namespace ZombarEditor
             }
         }
 
+        public static readonly Vector3 MenuBoardPosition = new Vector3(1.30f,1.70f,-4.225f);
+
         public static void Apply()
         {
             DressBackWall();
@@ -131,7 +133,7 @@ namespace ZombarEditor
             var board=GameObject.Find("Меню на доске");
             if(board)
             {
-                board.transform.position=new Vector3(-2.95f,2.12f,6.005f);
+                board.transform.position=MenuBoardPosition;
                 board.transform.localScale=new Vector3(1.75f,1.04f,.035f);
             }
             var wood=Surface("Cellar boards","Floor_diff.jpg","Floor_nor_gl.jpg",.65f);

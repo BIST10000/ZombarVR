@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Zombar
 {
-    public enum PropKind { BloodBottle, Eye, Flesh, Shaker, Glass, Cleaver, Rag, Pump, Syringe, Coin, Offer, Bell, HelperArm, HelperEye }
+    public enum PropKind { BloodBottle, Eye, Flesh, Shaker, Glass, Cleaver, Rag, Pump, Syringe, Coin, Offer, Bell, HelperArm, HelperEye, Mushroom, FishBones }
 
     [RequireComponent(typeof(Rigidbody))]
     public sealed class BarProp : MonoBehaviour
@@ -22,6 +22,8 @@ namespace Zombar
         public int blood, eyes, flesh, recipe = -1, quality;
         public float mixed, readyAt;
         public bool poured;
+        public PropKind? extra;
+        public int PortionCount => blood + eyes + flesh + (extra.HasValue ? 1 : 0);
         public bool IsHeld => Holder != null;
         private Vector3 previousVelocity;
         private float shakeGate;
@@ -66,14 +68,29 @@ namespace Zombar
             if (!Body.isKinematic) { Body.linearVelocity = Vector3.zero; Body.angularVelocity = Vector3.zero; }
             readyAt = 0;
             blood = eyes = flesh = 0;
-            recipe = -1; mixed = 0; poured = false;
+            extra = null; recipe = -1; mixed = 0; poured = false;
             previousVelocity = Vector3.zero; shakeGate = 0;
         }
         private void FixedUpdate()
         {
+            if (!IsHeld && kind == PropKind.Glass && recipe >= 0)
+            {
+                var game = ZombieBarGame.Instance;
+                var guest = game && game.DeliveryActive ? PhysicalPatron.All.Find(p => !p.Dining && !p.Defeated && !p.Approaching && p.order == recipe) : null;
+                Body.useGravity = !guest;
+                if (guest)
+                {
+                    Vector3 target = guest.ReceivePosition;
+                    var horizontal = Vector3.ProjectOnPlane(target - Body.position,Vector3.up);
+                    if (horizontal.magnitude > .19f) target.y = Mathf.Max(1.56f,target.y+.2f);
+                    Body.linearVelocity = Vector3.ClampMagnitude((target-Body.position)*3f,.65f);
+                    Body.angularVelocity = Vector3.zero;
+                }
+                return;
+            }
             if (!IsHeld) return;
             Vector3 desired = Holder.transform.TransformPoint(gripOffset);
-            if (kind == PropKind.Pump) desired = new Vector3(home.x, Mathf.Clamp(desired.y, home.y - 0.18f, home.y + 0.18f), home.z);
+            if (kind == PropKind.Pump) return;
             if (anchored) { Body.MovePosition(desired); return; }
             // Drive a dynamic body so the solver can stop the grip against solid surfaces.
             Body.linearVelocity = Vector3.ClampMagnitude((desired - Body.position) * 28f, 5f);

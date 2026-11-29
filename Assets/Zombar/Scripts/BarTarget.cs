@@ -23,7 +23,7 @@ namespace Zombar
         BuyDrain,
         CleanBar,
         TradeOffer,
-        DismissTrader
+        DismissTrader, BouncerService, TitanService, CourierService
     }
 
     public sealed class BarTarget : MonoBehaviour

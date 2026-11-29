@@ -16,7 +16,7 @@ namespace Zombar
             public BarTarget serveTarget;
             public BarTarget fightTarget;
             public BarTarget harvestTarget;
-            public float patience;
+            public float patience, waited;
             public float attackIn;
             public int health;
             public bool angry;
@@ -27,11 +27,6 @@ namespace Zombar
         private sealed class Trader
         {
             public GameObject root;
-            public BarTarget offerTarget;
-            public BarTarget dismissTarget;
-            public string resourceId;
-            public string resourceName;
-            public int price;
             public float leavesAt;
         }
 
@@ -68,21 +63,46 @@ namespace Zombar
 
         public void PhysicalPunch(string id) { if (!gameOver) PunchPatron(id); }
         public void PhysicalHarvest(string id) { if (!gameOver) HarvestCorpse(id); }
-        public void PhysicalPump() { if (!gameOver) PumpFlood(); }
+        public bool FloodActive => floodActive;
+        public float ValveAngle { get; private set; }
+        private float ValveTarget => drainUpgrade ? 180f : 360f;
+        public string FloodInstruction => $"Вентиль у задней стены • {Mathf.RoundToInt(100*ValveAngle/ValveTarget)}% • терпение ×2";
+        public int FireSeconds => Mathf.CeilToInt(fireLeft);
+        public bool SprinklerInstalled => sprinkler;
+        public bool AutoSuppression => sprinklerCharged;
+        public bool Installed(BarAction item) => item == BarAction.BuySprinkler && sprinkler ||
+            item == BarAction.BuyDrain && drainUpgrade || item == BarAction.BuyIceBox && iceBox;
+        public string OfferDescription(BarAction offer)
+        {
+            switch(offer)
+            {
+                case BarAction.BouncerService: return "Вышибала · 12 жет. • выведет двух дебоширов";
+                case BarAction.TitanService: return "Полис · 14 жет. • руки защищены от двух ударов титана";
+                case BarAction.CourierService: return "Курьер · 16 жет. • доставка бокалов на 2 минуты";
+                case BarAction.BuySprinkler: return "Спринклер · 16 жет. • сам погасит один пожар. Затем +10 с на тушение.";
+                case BarAction.BuyDrain: return "Редуктор · 16 жет. • пол-оборота вентиля вместо полного";
+                case BarAction.UpgradeStrength: return $"Сила · {12+10*strengthLevel} жет. • +1 урона за удар";
+                case BarAction.UpgradeQuality: return $"Рецепты · {12+10*qualityLevel} жет. • выше качество и оплата";
+                default: return "Холодильник · 16 жет. • двойной выход плоти";
+            }
+        }
         public void PhysicalHeal() { if (!gameOver) RestoreBody(); }
         public void PhysicalDrawBlood() { if (!gameOver) DrawHelperBlood(); }
         public void PhysicalWipe() { if (!gameOver) { barDamage = Mathf.Max(0, barDamage - 1); Notify("Стойка вытерта."); } }
+        public bool FireActive => fireActive;
+        public string FireInstruction => blood > 0 ? "Поднесите флягу к кольцу в огне — кровь польётся сама." : "Фляга пуста. Поднесите её к крану донора.";
         public bool PhysicalExtinguish(Vector3 pourPosition)
         {
             if (gameOver || !fireActive || blood < 1) return false;
             var fire = GameObject.Find("ПОЖАР");
-            if (fire == null || Vector3.Distance(pourPosition, fire.transform.position + Vector3.up * 0.4f) > 0.6f) return false;
+            if (fire == null || Vector3.Distance(pourPosition, fire.transform.position + Vector3.up * 0.25f) > 0.72f) return false;
             ExtinguishFire(); return true;
         }
         public void PhysicalPurchase(BarAction action)
         {
             if (gameOver) return;
-            if (action == BarAction.UpgradeQuality) UpgradeQuality();
+            if (action == BarAction.BouncerService || action == BarAction.TitanService || action == BarAction.CourierService) BuyService(action);
+            else if (action == BarAction.UpgradeQuality) UpgradeQuality();
             else if (action == BarAction.UpgradeStrength) UpgradeStrength();
             else if (action == BarAction.BuyIceBox || action == BarAction.BuySprinkler || action == BarAction.BuyDrain) BuyEquipment(action);
         }
@@ -107,6 +127,9 @@ namespace Zombar
         private int strengthLevel;
         private bool iceBox;
         private bool sprinkler;
+        private bool sprinklerCharged;
+        public bool HasBlood => blood > 0;
+        public static readonly Vector3 FirePosition = new Vector3(1.35f,1.22f,-.27f);
         private bool drainUpgrade;
         private bool fireActive;
         private bool floodActive;
@@ -121,7 +144,9 @@ namespace Zombar
         private float helperArmReady;
         private float helperEyeReady;
         private float helperBloodReady;
-        private int floodPumps;
+        private int bouncerCharges, titanCharges;
+        private float deliveryUntil;
+        public bool DeliveryActive => Time.time < deliveryUntil && !gameOver;
         private int servedCount;
         private int playerHealth = 3;
         private int barDamage;
@@ -184,10 +209,20 @@ namespace Zombar
             float dt = Time.deltaTime;
             if (!gameOver)
                 TickPatrons(dt);
+            if (!gameOver)
+            {
+                if (trader != null && Time.time >= trader.leavesAt) CloseTrader(false);
+                else if (trader == null && (traderIn -= dt) <= 0) SpawnTrader();
+            }
             if (fireActive && !gameOver)
             {
                 fireLeft -= dt;
-                if (fireLeft <= 0f)
+                if (sprinklerCharged && fireLeft <= 26f)
+                    {
+                        sprinklerCharged = false; fireActive = false; DestroyHazard("ПОЖАР"); eventIn = 52f;
+                        Notify("Спринклер погасил огонь резервной кровью. Заряд израсходован.");
+                    }
+                else if (fireLeft <= 0f)
                     FireSpreads();
             }
 
@@ -236,14 +271,13 @@ namespace Zombar
                 case BarAction.PunchPatron: PunchPatron(target.subjectId); break;
                 case BarAction.HarvestCorpse: HarvestCorpse(target.subjectId); break;
                 case BarAction.ExtinguishFire: ExtinguishFire(); break;
-                case BarAction.PumpFlood: PumpFlood(); break;
+                case BarAction.PumpFlood: break;
                 case BarAction.UpgradeQuality: UpgradeQuality(); break;
                 case BarAction.UpgradeStrength: UpgradeStrength(); break;
                 case BarAction.BuyIceBox: BuyEquipment(BarAction.BuyIceBox); break;
                 case BarAction.BuySprinkler: BuyEquipment(BarAction.BuySprinkler); break;
                 case BarAction.BuyDrain: BuyEquipment(BarAction.BuyDrain); break;
                 case BarAction.CleanBar: CleanBar(); break;
-                case BarAction.TradeOffer: TradeWithTrader(target.subjectId); break;
                 case BarAction.DismissTrader: CloseTrader(true); break;
             }
             RefreshHud();
@@ -286,13 +320,17 @@ namespace Zombar
 
             if (readyDrink == patron.recipe)
             {
-                int tip = 7 + Mathf.RoundToInt(drinkQuality * 0.08f) + (qualityLevel > 0 ? qualityLevel : 0);
-                money += tip;
+                int payment = 7 + Mathf.RoundToInt(drinkQuality * 0.08f) + (qualityLevel > 0 ? qualityLevel : 0);
+                int tip = patron.angry ? 0 : Mathf.CeilToInt(6f * Mathf.Clamp01(1f - patron.waited / 60f));
+                money += payment + tip;
                 servedCount++;
                 BarAudio.Play("coin");
-                RemovePatron(patron);
+                patron.root.GetComponent<PhysicalPatron>().TakeDrink();
+                if (patron.sign) patron.sign.gameObject.SetActive(false);
+                patrons.Remove(patron);
+                guestIn = Random.Range(5f,9f);
                 readyDrink = "";
-                Notify("Заказ принят! +" + tip + " жетонов.");
+                Notify($"Оплата +{payment} • чаевые +{tip}" + (tip == 6 && servedCount % 3 == 1 ? "\n«Быстрее, чем в моей прошлой жизни!»" : ""));
             }
             else
             {
@@ -311,22 +349,41 @@ namespace Zombar
                     continue;
                 if (!patron.angry)
                 {
-                    patron.patience -= dt;
+                    patron.waited += dt;
+                    patron.patience -= floodActive ? 2f*dt : dt;
                     if (patron.patience <= 0f)
                     {
+                        if (!patron.giant && bouncerCharges > 0)
+                        {
+                            bouncerCharges--;
+                            SendAway(patron);
+                            Notify("Вышибала проводил гостя. Обе стороны сохранили зубы.");
+                            continue;
+                        }
                         patron.angry = true;
                         patron.attackIn = patron.giant ? 3f : 6f;
                         SetPatronLook(patron, true);
-                        if (!fireActive && !floodActive && Random.value < 0.4f) StartFire();
-                        Notify(patron.giant ? "ТИТАН ВЗБЕСИЛСЯ! Его нельзя победить." : "Клиент буянит! Ударьте его или обслужите.");
+                        if (!patron.giant)
+                        {
+                            money = Mathf.Max(0,money-3);
+                            if (!floodActive) StartFlood();
+                            var frightened = patrons.Find(other => other != patron && !other.angry && !other.corpse && !other.giant);
+                            if (frightened != null)
+                            {
+                                if (patrons.IndexOf(frightened) < i) i--;
+                                SendAway(frightened);
+                            }
+                            Notify("Дебошир полез в кассу и сорвал кран. У водопровода последний рабочий день.");
+                        }
+                        else Notify("ТИТАН ВЗБЕСИЛСЯ! Его нельзя победить.");
                     }
                 }
                 else
                 {
                     patron.attackIn -= dt;
-                    if (patron.attackIn <= 0f)
+                    if (patron.attackIn <= 0f && patron.root.GetComponent<PhysicalPatron>().WithinReach)
                     {
-                        DamagePlayer(patron.giant ? "Титан ударил по стойке и сорвал защиту" : "Дебошир оторвал часть руки или повредил глаз");
+                        if (patron.giant) TitanStrike(); else DamagePlayer("Дебошир ударил бармена");
                         if (!patron.giant)
                         {
                             barDamage++;
@@ -352,7 +409,7 @@ namespace Zombar
                 return;
             if (patron.giant)
             {
-                DamagePlayer("Удары лишь разозлили титана. Этого громилу не победить!");
+                TitanStrike();
                 SetPatronLook(patron, true);
                 patron.angry = true;
                 patron.attackIn = Mathf.Min(patron.attackIn, 2f);
@@ -539,6 +596,29 @@ namespace Zombar
             Notify("Помощник восстановил зрение и обе руки.");
         }
 
+        private void TitanStrike()
+        {
+            if (titanCharges > 0)
+            {
+                titanCharges--;
+                eyeInjured = true;
+                CreateVignette();
+                Notify("Страховка приняла удар. Руки целы, обзор сужен.");
+                return;
+            }
+            DamagePlayer("Титан ударил бармена");
+            eyeInjured = true;
+            CreateVignette();
+        }
+
+        private void SendAway(Patron guest)
+        {
+            patrons.Remove(guest);
+            if (guest.sign) guest.sign.gameObject.SetActive(false);
+            guest.root.GetComponent<PhysicalPatron>().LeaveBar();
+            guestIn = Random.Range(5f,9f);
+        }
+
         private void DamagePlayer(string reason)
         {
             if (gameOver) return;
@@ -607,11 +687,16 @@ namespace Zombar
             }
             else
             {
-                floodActive = true;
-                floodPumps = 0;
-                MakeHazardVisual("ПОТОП", new Vector3(-1.4f, 0.12f, -0.4f), new Color(0.1f, 0.5f, 0.92f));
-                Notify("Прорвало трубу! Трижды прокачайте ручной насос.");
+                StartFlood();
             }
+        }
+
+        private void StartFlood()
+        {
+            floodActive = true;
+            ValveAngle = 0;
+            MakeHazardVisual("ПОТОП", new Vector3(-1.4f,.12f,-.4f), new Color(.1f,.5f,.92f));
+            Notify("Потоп! Гости теряют терпение вдвое быстрее. Закройте подсвеченный вентиль.");
         }
 
         private void StartFire()
@@ -619,9 +704,9 @@ namespace Zombar
             if (fireActive) return;
             fireActive = true;
             fireLeft = sprinkler ? 28f : 18f;
-            MakeHazardVisual("ПОЖАР", new Vector3(1.35f, 0.65f, 0.1f), new Color(1f, 0.23f, 0.04f));
+            MakeHazardVisual("ПОЖАР", FirePosition, new Color(1f, 0.23f, 0.04f));
             BarAudio.Play("alarm");
-            Notify("Пожар! Плесните кровью на огонь.");
+            Notify("Пожар! " + FireInstruction);
         }
 
         private void FireSpreads()
@@ -646,22 +731,16 @@ namespace Zombar
             Notify("Кровь погасила пожар. Бар спасён!");
         }
 
-        private void PumpFlood()
+        public void TurnValve(float degrees)
         {
-            if (!floodActive) { Notify("Под стойкой сухо."); return; }
-            floodPumps += drainUpgrade ? 2 : 1;
-            if (floodPumps >= 3)
-            {
-                floodActive = false;
-                DestroyHazard("ПОТОП");
-                money += 3;
-                eventIn = Random.Range(48f, 65f);
-                Notify("Насос осушил бар! +3 жетона за быструю реакцию.");
-            }
-            else
-            {
-                Notify("Насос качает воду: " + floodPumps + "/3");
-            }
+            if (!floodActive || gameOver) return;
+            ValveAngle = Mathf.Clamp(ValveAngle+degrees,0,ValveTarget);
+            if (ValveAngle < ValveTarget) return;
+            floodActive = false;
+            DestroyHazard("ПОТОП");
+            money += 3;
+            eventIn = Random.Range(48f,65f);
+            Notify("Вентиль закрыт. Вода ушла. +3 жетона.");
         }
 
         private void UpgradeQuality()
@@ -694,7 +773,8 @@ namespace Zombar
                     break;
                 case BarAction.BuySprinkler:
                     if (sprinkler) { Notify("Кровавый спринклер уже установлен."); return; }
-                    sprinkler = true;
+                    sprinkler = true; sprinklerCharged = true;
+                    if (fireActive) fireLeft = 28f;
                     break;
                 case BarAction.BuyDrain:
                     if (drainUpgrade) { Notify("Усиленный насос уже установлен."); return; }
@@ -702,7 +782,7 @@ namespace Zombar
                     break;
             }
             money -= cost;
-            Notify("Новое оборудование установлено.");
+            Notify("Установлено • " + OfferDescription(item));
         }
 
         private void CleanBar()
@@ -715,99 +795,44 @@ namespace Zombar
 
         private void SpawnTrader()
         {
-            string[] resourceIds = { "blood", "eyes", "flesh" };
-            string[] resourceNames = { "КРОВЬ", "ГЛАЗА", "ПЛОТЬ" };
-            int[] prices = { 4, 5, 3 };
-            int offerIndex = Random.Range(0, resourceIds.Length);
-            trader = new Trader
-            {
-                resourceId = resourceIds[offerIndex],
-                resourceName = resourceNames[offerIndex],
-                price = prices[offerIndex],
-                leavesAt = Time.time + 28f
-            };
-
-            trader.root = new GameObject("Торговец · временный визит");
-            trader.root.transform.position = new Vector3(5.1f, 0f, 2.35f);
-            CreatePrimitive("Плащ", PrimitiveType.Capsule, trader.root.transform,
-                new Vector3(0f, 0.8f, 0f), new Vector3(0.48f, 0.52f, 0.42f), new Color(0.24f, 0.18f, 0.32f));
-            CreatePrimitive("Плащ · наплечник", PrimitiveType.Sphere, trader.root.transform,
-                new Vector3(0f, 1.13f, 0f), new Vector3(0.65f, 0.3f, 0.48f), new Color(0.18f, 0.14f, 0.26f));
-            CreatePrimitive("Плащ · застёжка", PrimitiveType.Sphere, trader.root.transform,
-                new Vector3(0f, 1.12f, -0.27f), new Vector3(0.16f, 0.18f, 0.06f), new Color(0.84f, 0.51f, 0.19f));
-            CreatePrimitive("Череп", PrimitiveType.Sphere, trader.root.transform,
-                new Vector3(0f, 1.48f, 0f), new Vector3(0.43f, 0.43f, 0.4f), new Color(0.66f, 0.72f, 0.53f));
-            CreatePrimitive("Череп · челюсть", PrimitiveType.Sphere, trader.root.transform,
-                new Vector3(0f, 1.29f, -0.08f), new Vector3(0.31f, 0.14f, 0.3f), new Color(0.58f, 0.61f, 0.43f));
-            CreatePrimitive("Череп · носовая впадина", PrimitiveType.Cube, trader.root.transform,
-                new Vector3(0f, 1.45f, -0.207f), new Vector3(0.1f, 0.14f, 0.035f), new Color(0.16f, 0.12f, 0.17f));
-            CreatePrimitive("Череп · левая глазница", PrimitiveType.Sphere, trader.root.transform,
-                new Vector3(-0.12f, 1.54f, -0.18f), new Vector3(0.12f, 0.1f, 0.045f), new Color(0.055f, 0.035f, 0.08f));
-            CreatePrimitive("Череп · правая глазница", PrimitiveType.Sphere, trader.root.transform,
-                new Vector3(0.12f, 1.54f, -0.18f), new Vector3(0.12f, 0.1f, 0.045f), new Color(0.055f, 0.035f, 0.08f));
-            CreatePrimitive("Глаз торговца", PrimitiveType.Sphere, trader.root.transform,
-                new Vector3(-0.12f, 1.54f, -0.225f), new Vector3(0.075f, 0.075f, 0.04f), new Color(1f, 0.48f, 0.12f));
-            CreatePrimitive("Череп · зубы", PrimitiveType.Cube, trader.root.transform,
-                new Vector3(0f, 1.3f, -0.235f), new Vector3(0.28f, 0.045f, 0.025f), new Color(0.86f, 0.78f, 0.59f));
-            CreatePrimitive("Капюшон", PrimitiveType.Sphere, trader.root.transform,
-                new Vector3(0f, 1.66f, 0.2f), new Vector3(0.51f, 0.53f, 0.28f), new Color(0.17f, 0.12f, 0.25f));
-            CreatePrimitive("Шляпа · поля", PrimitiveType.Cylinder, trader.root.transform,
-                new Vector3(0f, 1.91f, 0.02f), new Vector3(0.56f, 0.045f, 0.56f), new Color(0.11f, 0.08f, 0.17f));
-            CreatePrimitive("Шляпа · тулья", PrimitiveType.Cylinder, trader.root.transform,
-                new Vector3(0f, 2f, 0.04f), new Vector3(0.32f, 0.11f, 0.32f), new Color(0.12f, 0.08f, 0.18f));
-            CreatePrimitive("Сумка торговца", PrimitiveType.Cube, trader.root.transform,
-                new Vector3(0.43f, 0.72f, -0.05f), new Vector3(0.32f, 0.4f, 0.2f), new Color(0.38f, 0.2f, 0.11f));
-            CreatePrimitive("Сумка · пряжка", PrimitiveType.Cube, trader.root.transform,
-                new Vector3(0.43f, 0.78f, -0.16f), new Vector3(0.12f, 0.12f, 0.04f), new Color(0.86f, 0.52f, 0.19f));
-            CreatePrimitive("Посох торговца", PrimitiveType.Cylinder, trader.root.transform,
-                new Vector3(-0.58f, 0.88f, 0.03f), new Vector3(0.055f, 0.86f, 0.055f), new Color(0.32f, 0.17f, 0.09f));
-            CreatePrimitive("Посох · осколок", PrimitiveType.Sphere, trader.root.transform,
-                new Vector3(-0.58f, 1.82f, 0.03f), new Vector3(0.16f, 0.18f, 0.14f), new Color(0.22f, 0.82f, 0.61f));
+            trader = new Trader { leavesAt = Time.time + 180f };
+            trader.root = Instantiate(Resources.Load<GameObject>("PhysicalBar/ZombieMerchant"),
+                new Vector3(1.91f,0,.82f),Quaternion.identity);
+            trader.root.name = "Зомби-торговец";
+            trader.root.transform.GetChild(0).Rotate(0,180,0,Space.World);
             TextMesh sign = CreateText("СТРАНСТВУЮЩИЙ ТОРГОВЕЦ", trader.root.transform,
-                new Vector3(0f, 2.3f, 0f), 0.075f, 36, new Color(1f, 0.82f, 0.46f));
+                new Vector3(0f, 2.02f, 0f), 0.075f, 36, new Color(1f, 0.82f, 0.46f));
             sign.alignment = TextAlignment.Center;
-            sign.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
-
-            trader.offerTarget = CreateTarget("ОБМЕН · " + trader.price + " Ж → 2 " + trader.resourceName,
-                BarAction.TradeOffer, trader.resourceId, new Vector3(5.1f, 0.48f, 1.73f),
-                new Color(0.58f, 0.39f, 0.16f), new Vector3(1.55f, 0.23f, 0.12f));
-            trader.dismissTarget = CreateTarget("ПОЗЖЕ", BarAction.DismissTrader, "",
-                new Vector3(5.1f, 0.19f, 1.73f), new Color(0.28f, 0.3f, 0.34f),
-                new Vector3(0.82f, 0.17f, 0.11f));
-            Notify("Торговец заглянул на 28 секунд. Предложение: 2 " + trader.resourceName + " за " + trader.price + " жетонов.");
+            sign.GetComponent<BarLabelLayout>().width = 1.05f;
+            foreach (var service in new[]{BarAction.BouncerService,BarAction.TitanService,BarAction.CourierService})
+            {
+                int slot = (int)service-(int)BarAction.BouncerService;
+                var card = PhysicalBar.MakeProp(PropKind.Offer,new Vector3(1.65f+slot*.26f,1.26f,-.42f));
+                card.transform.SetParent(trader.root.transform,true);
+                card.offer=service;
+                card.label=OfferDescription(service);
+                var text=CreateText(new[]{"ОХРАНА","ПОЛИС","КУРЬЕР"}[slot],card.transform,new Vector3(0,.07f,0),.012f,36,Color.white);
+                text.GetComponent<BarLabelLayout>().width=.22f;
+            }
+            Notify("Торговец у стойки на три минуты. «Оплата при жизни тоже принимается».");
         }
 
-        private void TradeWithTrader(string resourceId)
+        private void BuyService(BarAction service)
         {
-            if (trader == null || trader.resourceId != resourceId)
-            {
-                Notify("Торговец уже ушёл.");
-                return;
-            }
-            if (money < trader.price)
-            {
-                Notify("Не хватает жетонов: торговец просит " + trader.price + ".");
-                return;
-            }
-
-            money -= trader.price;
-            switch (trader.resourceId)
-            {
-                case "blood": blood += 2; break;
-                case "eyes": eyes += 2; break;
-                case "flesh": flesh += 2; break;
-            }
-            string resourceName = trader.resourceName;
-            CloseTrader(false);
-            Notify("Обмен завершён: получено 2 " + resourceName + ".");
+            if (trader == null || Time.time >= trader.leavesAt) return;
+            int price = service == BarAction.BouncerService ? 12 : service == BarAction.TitanService ? 14 : 16;
+            if (money < price) { Notify($"Услуга стоит {price} жетонов."); return; }
+            money -= price;
+            if (service == BarAction.BouncerService) bouncerCharges += 2;
+            else if (service == BarAction.TitanService) titanCharges += 2;
+            else deliveryUntil = Mathf.Max(Time.time,deliveryUntil)+120f;
+            Notify("Договор заключён • " + OfferDescription(service));
         }
 
         private void CloseTrader(bool dismissed)
         {
             if (trader == null) return;
             if (trader.root != null) Destroy(trader.root);
-            if (trader.offerTarget != null) Destroy(trader.offerTarget.gameObject);
-            if (trader.dismissTarget != null) Destroy(trader.dismissTarget.gameObject);
             trader = null;
             traderIn = Random.Range(42f, 58f);
             if (dismissed) Notify("Торговец поблагодарил за визит и ушёл.");
@@ -839,6 +864,7 @@ namespace Zombar
 
         public void RestartRound()
         {
+            foreach (var guest in PhysicalPatron.All.ToArray()) if (guest.Dining) Destroy(guest.gameObject);
             Patron[] old = patrons.ToArray();
             for (int i = 0; i < old.Length; i++)
             {
@@ -856,7 +882,8 @@ namespace Zombar
             blood = 2; eyes = 2; flesh = 2; bones = 0; money = 20;
             playerHealth = 3; barDamage = 0; servedCount = 0; qualityLevel = 0; strengthLevel = 0;
             rightArmDisabled = leftArmDisabled = eyeInjured = gameOver = fireActive = floodActive = false;
-            iceBox = sprinkler = drainUpgrade = false;
+            iceBox = sprinkler = sprinklerCharged = drainUpgrade = false;
+            ValveAngle = 0; bouncerCharges = titanCharges = 0; deliveryUntil = 0;
             readyDrink = "";
             eventIn = 120f;
             traderIn = 32f;
@@ -872,7 +899,7 @@ namespace Zombar
         {
             if (Hud == null) return;
             StringBuilder builder = new StringBuilder();
-            builder.Append("НЕКРО-ПАБ  •  ").Append(money).Append(" жетонов    ♥ ").Append(playerHealth).Append("\n");
+            builder.Append("НЕКРО-ПАБ    ♥ ").Append(playerHealth).Append("\n");
             builder.Append("Кровь ").Append(blood).Append("   Глаза ").Append(eyes).Append("   Плоть ").Append(flesh).Append("   Кости ").Append(bones).Append("\n");
             builder.Append("Заказы: ");
             int guests = 0;
@@ -885,13 +912,14 @@ namespace Zombar
             if (guests == 0) builder.Append("ожидайте гостей");
             builder.Append("\nВ стакане: ").Append(string.IsNullOrEmpty(readyDrink) ? "пусто" : readyDrink + " · " + drinkQuality + "%");
             if (fireActive) builder.Append("\n🔥 ПОЖАР: потушить кровью до ").Append(Mathf.CeilToInt(fireLeft)).Append("с");
-            if (floodActive) builder.Append("\n🌊 ПОТОП: насос ").Append(Mathf.Min(floodPumps, 3)).Append("/3");
+            if (floodActive) builder.Append("\n").Append(FloodInstruction);
             if (trader != null) builder.Append("\nТорговец уходит через ").Append(Mathf.CeilToInt(trader.leavesAt - Time.time)).Append("с");
             if (rightArmDisabled) builder.Append("\nПравая рука отключена");
             if (leftArmDisabled) builder.Append("\nЛевая рука отключена");
             if (eyeInjured) builder.Append("\nЗрение сужено");
             if (gameOver) builder.Append("\nСМЕНА ЗАКРЫТА · встряхните колокольчик для новой смены");
             Hud.SetStatus(builder.ToString());
+            Hud.SetMoney(money,playerHealth,bouncerCharges,titanCharges,Mathf.Max(0,Mathf.CeilToInt(deliveryUntil-Time.time)),trader == null ? 0 : Mathf.Max(1,Mathf.CeilToInt(trader.leavesAt-Time.time)));
         }
 
         private void Notify(string message)

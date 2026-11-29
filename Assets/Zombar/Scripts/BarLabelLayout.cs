@@ -12,7 +12,7 @@ namespace Zombar
         private IEnumerator Start()
         {
             // TextMesh has generated its glyph mesh after the first rendered frame.
-            transform.rotation = Quaternion.identity;
+            // Preserve the orientation of the mounting surface.
             yield return null;
             yield return null;
             Fit();

@@ -46,7 +46,7 @@ namespace Zombar
         {
             var cup = PhysicalBar.Instance.shaker;
             if (ZombieBarGame.Instance.GameOver || Running || cup.IsHeld || Vector3.Distance(cup.transform.position,cup.home) > .16f || cup.recipe >= 0) return false;
-            if (cup.blood + cup.eyes + cup.flesh < 2)
+            if (cup.PortionCount < 2)
             {
                 ZombieBarGame.Instance.Tell("Сначала добавьте ингредиенты по рецепту.");
                 return false;
@@ -69,15 +69,16 @@ namespace Zombar
                     contact = true;
             if (contact && !pressed) Press();
             pressed = contact;
-            if (Running && (Time.time >= finishesAt || ZombieBarGame.Instance.GameOver || cup.blood + cup.eyes + cup.flesh == 0))
+            if (Running && (Time.time >= finishesAt || ZombieBarGame.Instance.GameOver || cup.PortionCount == 0))
             {
                 finishesAt = 0;
                 cup.Body.isKinematic = false;
-                if (!ZombieBarGame.Instance.GameOver && cup.blood + cup.eyes + cup.flesh > 0) PhysicalBar.Instance.FinishMix(cup);
+                if (!ZombieBarGame.Instance.GameOver && cup.PortionCount > 0) PhysicalBar.Instance.FinishMix(cup);
             }
             display.text = Running ? "СМЕШИВАЕТСЯ…" : cup.recipe >= 0 ? "ГОТОВО · ПОДНЕСИТЕ БОКАЛ" :
                 $"Кровь {cup.blood} · глаз {cup.eyes} · плоть {cup.flesh}\nКнопка справа — смешать";
-            int count = cup.blood + cup.eyes + cup.flesh;
+            if (!Running && cup.recipe < 0 && cup.extra.HasValue) display.text += cup.extra == PropKind.Mushroom ? " · гриб" : " · рыбьи кости";
+            int count = cup.PortionCount;
             if (count > lastCount) { added = "ИНГРЕДИЕНТ ДОБАВЛЕН"; addedUntil = Time.time + 1.5f; }
             lastCount = count;
             if (count == 0) { addedUntil = 0; display.text = ""; }

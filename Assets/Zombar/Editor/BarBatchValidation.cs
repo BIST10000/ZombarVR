@@ -29,6 +29,40 @@ namespace ZombarEditor
             EditorApplication.EnterPlaymode();
         }
 
+        internal static void CaptureMerchant(Transform merchant)
+        {
+            var obj = new GameObject("Merchant validation camera");
+            var cam = obj.AddComponent<Camera>();
+            var target = new RenderTexture(960,720,24);
+            var image = new Texture2D(960,720,TextureFormat.RGB24,false);
+            var previous = RenderTexture.active;
+            var fire = GameObject.Find("ПОЖАР");
+            try
+            {
+                if (fire) fire.SetActive(false);
+                foreach(var layout in merchant.GetComponentsInChildren<Zombar.BarLabelLayout>()) layout.Fit();
+                cam.CopyFrom(Camera.main);
+                cam.transform.position = merchant.position + new Vector3(.35f,1.68f,-1.95f);
+                cam.transform.LookAt(merchant.position+Vector3.up*1.34f);
+                cam.fieldOfView=47;
+                cam.targetTexture=target;
+                cam.Render();
+                RenderTexture.active=target;
+                image.ReadPixels(new Rect(0,0,960,720),0,0);
+                image.Apply();
+                File.WriteAllBytes("Builds/Validation/zombie-merchant.png",image.EncodeToPNG());
+            }
+            finally
+            {
+                if (fire) fire.SetActive(true);
+                cam.targetTexture=null;
+                RenderTexture.active=previous;
+                UnityEngine.Object.DestroyImmediate(obj);
+                UnityEngine.Object.DestroyImmediate(image);
+                UnityEngine.Object.DestroyImmediate(target);
+            }
+        }
+
         private static void Capture()
         {
             Camera camera = Camera.main;

@@ -5,6 +5,12 @@ namespace Zombar
     // World-space UI is visible in both stereo eyes and in the desktop preview.
     public sealed class BarHud : MonoBehaviour
     {
+        private UnityEngine.UI.Text balance;
+        public void SetMoney(int value,int health,int guard,int policy,int delivery,int merchant)
+        {
+            balance.text = $"{value} ЖЕТОНОВ   •   Здоровье {health}/3\nОхрана {guard}   •   Полис {policy}   •   Курьер {delivery/60}:{delivery%60:00}" +
+                (merchant > 0 ? $"\nТорговец у стойки {merchant/60}:{merchant%60:00}" : "");
+        }
         private UnityEngine.UI.Text status;
         private UnityEngine.UI.Text message;
         private UnityEngine.UI.Text hint;
@@ -23,6 +29,8 @@ namespace Zombar
             canvas.renderMode = RenderMode.WorldSpace;
             canvas.worldCamera = camera;
             root.GetComponent<RectTransform>().sizeDelta = new Vector2(1000, 650);
+            balance = Label(root.transform,"Кошелёк",new Vector2(410,335),new Vector2(445,100),21);
+            balance.color = new Color32(236,192,122,255);
             status = Label(root.transform, "Смена", new Vector2(0, 240), new Vector2(960, 175), 23);
             status.resizeTextForBestFit = true;
             status.resizeTextMinSize = 16;
@@ -111,6 +119,7 @@ namespace Zombar
             ticketTitle.text = title;
             ticketRecipe.text = recipe;
             ticketAction.text = action;
+            if (stage < 0) { ticketStages.text = ""; return; }
             const string muted = "#A8B4B0";
             const string active = "#FFE0A1";
             ticketStages.text = $"<color={(stage==0?active:muted)}>Состав</color>   ›   <color={(stage==1?active:muted)}>Миксер</color>   ›   <color={(stage==2?active:muted)}>Подача</color>";

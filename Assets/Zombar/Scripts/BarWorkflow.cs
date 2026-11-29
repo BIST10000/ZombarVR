@@ -4,7 +4,8 @@ namespace Zombar
 {
     public sealed class BarWorkflow : MonoBehaviour
     {
-        private LineRenderer intake, handoff;
+        private LineRenderer intake, handoff, hazardRing;
+        private TextMesh hazardLabel;
         private Material markerMaterial;
 
         private void Start()
@@ -28,6 +29,17 @@ namespace Zombar
             handoff.name = "Место подачи бокала";
             handoff.transform.rotation = Quaternion.identity;
             handoff.enabled = false;
+            hazardRing = Instantiate(intake,transform);
+            hazardRing.name = "Цель аварийного действия";
+            hazardRing.enabled = false;
+            var marker = new GameObject("Подсказка у цели");
+            marker.transform.SetParent(transform,false);
+            hazardLabel = marker.AddComponent<TextMesh>();
+            hazardLabel.anchor = TextAnchor.MiddleCenter;
+            hazardLabel.fontSize = 48;
+            hazardLabel.characterSize = .004f;
+            hazardLabel.color = new Color(1,.88f,.55f);
+            marker.SetActive(false);
         }
 
         private void LateUpdate()
@@ -50,10 +62,11 @@ namespace Zombar
                 title = CocktailRecipes.Names[order];
             }
             if (game.GameOver) step = "Смена окончена. Возьмите колокольчик и встряхните.";
+            else if (game.FireActive) step = game.FireInstruction;
             else if (PhysicalBar.Instance.GetComponent<BarMixer>()?.Running == true) step = "Миксер работает. Подождите готовности.";
             else if (glass != null) step = recipient != null ? "Отпустите бокал в кольце " + (recipient.transform.position.x < 0 ? "слева" : "справа") : "Сейчас такой напиток никто не заказывал";
             else if (shaker.recipe >= 0) step = "Поднесите пустой бокал справа к чаше.";
-            else if (order >= 0 && CocktailRecipes.Portions[order] == new Vector3Int(shaker.blood, shaker.eyes, shaker.flesh))
+            else if (order >= 0 && shaker.extra == CocktailRecipes.Extra(order) && CocktailRecipes.Portions[order] == new Vector3Int(shaker.blood, shaker.eyes, shaker.flesh))
                 step = "Чашу в гнездо. Нажмите кнопку миксера.";
             else if (order >= 0 && (shaker.blood > CocktailRecipes.Portions[order].x ||
                 shaker.eyes > CocktailRecipes.Portions[order].y || shaker.flesh > CocktailRecipes.Portions[order].z))
@@ -63,6 +76,60 @@ namespace Zombar
             string station = guest == null ? "НЕКРО-ПАБ" : guest.transform.position.x < 0 ? "ЗАКАЗ   /   СЛЕВА" : "ЗАКАЗ   /   СПРАВА";
             var portions = new Vector3Int(shaker.blood, shaker.eyes, shaker.flesh);
             int stage = glass != null || shaker.recipe >= 0 ? 2 : order >= 0 && portions == CocktailRecipes.Portions[order] ? 1 : 0;
+            hazardRing.enabled = false;
+            hazardLabel.gameObject.SetActive(false);
+            if (!game.GameOver && (game.FireActive || game.FloodActive))
+            {
+                bool fire = game.FireActive;
+                string warning = fire ? $"ПОЖАР • {game.FireSeconds} с" : "ПОТОП";
+                string detail = fire ? (game.SprinklerInstalled ? "Спринклер • ущерб 3 жет." : "Ущерб при просрочке • 6 жет.") : "Терпение убывает вдвое быстрее";
+                string action = fire ? game.FireInstruction : (UnityEngine.XR.XRSettings.isDeviceActive ? "Возьмите обод и вращайте по часовой." : "Зажмите ЛКМ на ободе, ведите мышь вправо.");
+                var bottle = BarProp.All.Find(p=>p.kind==PropKind.BloodBottle);
+                var valve = BarProp.All.Find(p=>p.kind==PropKind.Pump);
+                Vector3 target = valve ? valve.home : transform.position;
+                string caption = "ВЕНТИЛЬ";
+                if (fire && bottle)
+                {
+                    if (!bottle.IsHeld)
+                    {
+                        target = bottle.transform.position + Vector3.up*.1f;
+                        caption = "1 • ВОЗЬМИТЕ ФЛЯГУ";
+                        action = "Возьмите отмеченную флягу с кровью.";
+                    }
+                    else if (!game.HasBlood && PhysicalBar.Instance.helper)
+                    {
+                        target = PhysicalBar.Instance.helper.position + Vector3.up*1.1f;
+                        caption = "ПОПОЛНИТЕ КРОВЬ";
+                    }
+                    else { target = ZombieBarGame.FirePosition+Vector3.up*.25f; caption = "2 • ПОДНЕСИТЕ ФЛЯГУ"; }
+                }
+                intake.enabled = handoff.enabled = false;
+                hazardRing.enabled = true;
+                hazardRing.transform.localScale = Vector3.one*(fire && bottle && bottle.IsHeld ? 2.3f : 1.4f);
+                hazardRing.transform.position = target-Vector3.up*.25f*hazardRing.transform.localScale.y;
+                hazardLabel.gameObject.SetActive(true);
+                hazardLabel.transform.position = target+Vector3.up*.32f;
+                if (Camera.main) hazardLabel.transform.rotation = Quaternion.LookRotation(hazardLabel.transform.position-Camera.main.transform.position);
+                hazardLabel.text = caption;
+                if (fire && game.AutoSuppression) action = "Спринклер тушит огонь резервной кровью.";
+                game.Hud.SetWorkflow(fire ? "АВАРИЯ" : detail,warning,fire ? detail : game.FloodInstruction,action,-1);
+                return;
+            }
+            var offer = BarProp.All.Find(p=>p.kind==PropKind.Offer && p.IsHeld);
+            if (!offer) offer = PhysicalBar.Instance.CheckoutOffer;
+            if (!offer && Camera.main)
+            {
+                var view=Camera.main.transform;
+                float best=.985f;
+                foreach(var item in BarProp.All)
+                {
+                    if(item.kind!=PropKind.Offer) continue;
+                    Vector3 delta=item.transform.position-view.position;
+                    float alignment=Vector3.Dot(view.forward,delta.normalized);
+                    if(delta.sqrMagnitude<3f && alignment>best) { best=alignment; offer=item; }
+                }
+            }
+            if (offer) { game.Hud.SetWorkflow("ЛАВКА",game.Installed(offer.offer) ? "Уже установлено" : "Улучшение",game.OfferDescription(offer.offer),"Товар в лоток, затем положите жетон.",-1); return; }
             game.Hud.SetWorkflow(station, title, CocktailRecipes.Formula(order), step, stage);
         }
 

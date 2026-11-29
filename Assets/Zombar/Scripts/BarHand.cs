@@ -21,10 +21,10 @@ namespace Zombar
         private float desktopDistance = 0.6f;
         private Quaternion desktopTurn = Quaternion.identity;
 
-        public void Initialize(XRNode handNode, Transform space, Camera camera)
+        public void Initialize(XRNode handNode, Transform space, Camera camera, GameObject controller)
         {
             node = handNode; trackingSpace = space; view = camera;
-            var mesh = PhysicalBar.MakeVisual("Hand", transform, new Vector3(0.085f, 0.055f, 0.13f), new Color(0.32f, 0.27f, 0.22f));
+            var mesh = Instantiate(controller, transform, false);
             handRenderers = mesh.GetComponentsInChildren<Renderer>();
         }
 

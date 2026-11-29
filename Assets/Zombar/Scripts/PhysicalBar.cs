@@ -8,21 +8,26 @@ namespace Zombar
     {
         public static PhysicalBar Instance { get; private set; }
         public BarProp shaker;
+        public GameObject leftController, rightController;
         public Transform checkout;
         public Transform helper;
         public Transform workSurface;
         private readonly Dictionary<BarProp, Vector3> lastPositions = new Dictionary<BarProp, Vector3>();
-        private bool pumpDown;
+
         private float wipeDistance;
         private float injection;
         private float bellCooldown;
         private float refillAt;
+        private float nextDonorAttempt;
+        private float fireSplashUntil;
+        private BarProp fireBottle;
         private readonly List<BarProp> frameProps = new List<BarProp>();
         private LineRenderer stream;
         private const float PourReach = .14f;
         private BarProp filledGlass;
         private float drinkStreamUntil;
         private BarProp selectedOffer;
+        public BarProp CheckoutOffer => selectedOffer;
         private ZombieBarGame Game => ZombieBarGame.Instance;
         public static readonly string[] Recipes = CocktailRecipes.Names;
 
@@ -36,7 +41,7 @@ namespace Zombar
                 foreach (XRNode node in new[] { XRNode.LeftHand, XRNode.RightHand })
                 {
                     var obj = new GameObject(node == XRNode.LeftHand ? "Левая физическая рука" : "Правая физическая рука");
-                    obj.AddComponent<BarHand>().Initialize(node, space, camera);
+                    obj.AddComponent<BarHand>().Initialize(node, space, camera, node == XRNode.LeftHand ? leftController : rightController);
                 }
             }
             var lineObject = new GameObject("Струя крови");
@@ -58,6 +63,8 @@ namespace Zombar
                 liquid.GetComponent<Renderer>().sharedMaterial = Resources.Load<Material>("PhysicalBar/BloodStream");
                 liquid.GetComponent<Renderer>().enabled = false;
             }
+            var pump = BarProp.All.Find(p => p.kind == PropKind.Pump);
+            if (pump) pump.gameObject.AddComponent<FloodValve>().Install(pump);
             RefillTray();
             gameObject.AddComponent<BarWorkflow>();
             gameObject.AddComponent<BarMixer>();
@@ -79,6 +86,11 @@ namespace Zombar
             var obj = new GameObject(kind.ToString());
             obj.transform.position = position;
             var visual = MakeVisual(kind == PropKind.HelperArm ? "Arm" : kind == PropKind.HelperEye ? "Eye" : kind.ToString(), obj.transform, Vector3.one, Color.white);
+            if (kind == PropKind.Mushroom || kind == PropKind.FishBones)
+            {
+                var meshBounds = visual.GetComponentInChildren<Renderer>().bounds;
+                visual.transform.localScale *= (kind == PropKind.Mushroom ? .06f : .11f) / Mathf.Max(meshBounds.size.x,meshBounds.size.y,meshBounds.size.z);
+            }
             var bounds = new Bounds(position, Vector3.zero);
             foreach (var renderer in visual.GetComponentsInChildren<Renderer>()) bounds.Encapsulate(renderer.bounds);
             var collider = obj.AddComponent<BoxCollider>();
@@ -102,6 +114,8 @@ namespace Zombar
         private void RefillTray()
         {
             if (Game == null) return;
+            if (!BarProp.All.Exists(p => p.kind == PropKind.Mushroom)) MakeProp(PropKind.Mushroom,new Vector3(-.4f,1.28f,-.50f));
+            if (!BarProp.All.Exists(p => p.kind == PropKind.FishBones)) MakeProp(PropKind.FishBones,new Vector3(-.4f,1.28f,-.66f));
             int eyes = 0, flesh = 0;
             foreach (var item in BarProp.All) { if (item.kind == PropKind.Eye) eyes++; if (item.kind == PropKind.Flesh) flesh++; }
             if (eyes < 2 && Game.TakePhysicalStock(PropKind.Eye)) SpawnIngredient(PropKind.Eye, new Vector3(-0.65f + eyes * 0.13f, 1.28f, -0.42f));
@@ -111,9 +125,10 @@ namespace Zombar
         public bool AddIngredient(BarProp container, PropKind ingredient)
         {
             if (GetComponent<BarMixer>()?.Running == true) return false;
-            if (container == null || container.kind != PropKind.Shaker || container.recipe >= 0 || container.blood + container.eyes + container.flesh >= 3) return false;
+            if (container == null || container.kind != PropKind.Shaker || container.recipe >= 0 || container.PortionCount >= 3) return false;
             if (ingredient == PropKind.Eye) container.eyes++;
             else if (ingredient == PropKind.Flesh) container.flesh++;
+            else if ((ingredient == PropKind.Mushroom || ingredient == PropKind.FishBones) && !container.extra.HasValue) container.extra = ingredient;
             else if (ingredient == PropKind.BloodBottle) container.blood++;
             else return false;
             container.mixed = 0;
@@ -123,7 +138,7 @@ namespace Zombar
 
         public bool FinishMix(BarProp container)
         {
-            int recipe = CocktailRecipes.Match(container.blood, container.eyes, container.flesh);
+            int recipe = CocktailRecipes.Match(container.blood, container.eyes, container.flesh, container.extra);
             if (recipe < 0) { Game?.Tell("Смесь испорчена. Переверните шейкер над раковиной справа."); return false; }
             container.recipe = recipe;
             container.quality = Game != null ? Game.PhysicalQuality : 50;
@@ -135,7 +150,7 @@ namespace Zombar
         {
             if (source.recipe < 0 || glass.kind != PropKind.Glass || glass.recipe >= 0) return false;
             glass.recipe = source.recipe; glass.quality = source.quality;
-            source.recipe = -1; source.blood = source.eyes = source.flesh = 0; source.mixed = 0;
+            source.extra = null; source.recipe = -1; source.blood = source.eyes = source.flesh = 0; source.mixed = 0;
             SetLiquid(glass, true);
             Game?.Tell("Поднесите стакан клиенту. Его заказ на карточке.");
             return true;
@@ -166,7 +181,7 @@ namespace Zombar
                     continue;
                 }
                 if (Game.GameOver) continue;
-                if ((prop.kind == PropKind.Eye || prop.kind == PropKind.Flesh) && shaker != null && !shaker.IsHeld && !GetComponent<BarMixer>().Running &&
+                if ((prop.kind == PropKind.Eye || prop.kind == PropKind.Flesh || prop.kind == PropKind.Mushroom || prop.kind == PropKind.FishBones) && shaker != null && !shaker.IsHeld && !GetComponent<BarMixer>().Running &&
                     Vector3.Distance(prop.transform.position, shaker.transform.position + shaker.transform.up * 0.25f) < 0.16f && AddIngredient(shaker, prop.kind))
                 { prop.Release(Vector3.zero); lastPositions.Remove(prop); prop.gameObject.SetActive(false); Destroy(prop.gameObject); continue; }
                 if (prop.kind == PropKind.BloodBottle || prop.kind == PropKind.Shaker) ProcessPour(prop);
@@ -174,15 +189,10 @@ namespace Zombar
                 {
                     foreach (var patron in PhysicalPatron.All.ToArray())
                     {
-                        if (patron == null || patron.Defeated || patron.Approaching || Vector3.Distance(prop.transform.position, patron.ReceivePosition) > 0.23f) continue;
+                        if (patron == null || patron.Dining || patron.Defeated || patron.Approaching || (Game.DeliveryActive && patron.order != prop.recipe) || Vector3.Distance(prop.transform.position, patron.ReceivePosition) > 0.23f) continue;
                         Game.PhysicalServe(patron.id, prop.recipe, prop.quality);
                         prop.recipe = -1; SetLiquid(prop, false); prop.Release(Vector3.zero); prop.ResetHome(); break;
                     }
-                }
-                if (prop.kind == PropKind.Pump && prop.IsHeld)
-                {
-                    if (prop.transform.position.y < prop.home.y - 0.09f) pumpDown = true;
-                    if (pumpDown && prop.transform.position.y > prop.home.y + 0.09f) { pumpDown = false; Game.PhysicalPump(); prop.Holder.Pulse(0.3f); }
                 }
                 if (prop.kind == PropKind.Rag && prop.IsHeld && Mathf.Abs(prop.transform.position.y - 1.23f) < 0.15f)
                 { wipeDistance += distance; if (wipeDistance > 0.8f) { Game.PhysicalWipe(); wipeDistance = 0; } }
@@ -203,7 +213,13 @@ namespace Zombar
                     { Game.PhysicalPurchase(selectedOffer.offer); selectedOffer.ResetHome(); selectedOffer = null; prop.ResetHome(); }
                 }
             }
-            if (filledGlass != null && Time.time < drinkStreamUntil)
+            if (fireBottle && Time.time < fireSplashUntil)
+            {
+                stream.enabled = true;
+                stream.SetPosition(0,fireBottle.transform.TransformPoint(Vector3.up*.22f));
+                stream.SetPosition(1,ZombieBarGame.FirePosition+Vector3.up*.25f);
+            }
+            else if (filledGlass != null && Time.time < drinkStreamUntil)
             {
                 stream.enabled = true;
                 stream.SetPosition(0, shaker.transform.TransformPoint(Vector3.up * .25f));
@@ -232,7 +248,7 @@ namespace Zombar
             if (!bloodDoseLatched && gap <= PourReach)
             {
                 bloodDoseLatched = true;
-                if (shaker.recipe >= 0 || GetComponent<BarMixer>().Running || shaker.blood + shaker.eyes + shaker.flesh >= 3)
+                if (shaker.recipe >= 0 || GetComponent<BarMixer>().Running || shaker.PortionCount >= 3)
                     return true;
                 if (!Game.TakePhysicalStock(PropKind.BloodBottle))
                 {
@@ -255,7 +271,25 @@ namespace Zombar
 
         private void ProcessPour(BarProp prop)
         {
-            if (prop.kind == PropKind.BloodBottle && DoseBloodAtCup(prop)) return;
+            if (prop.kind == PropKind.BloodBottle)
+            {
+                if (prop.IsHeld && Game.PhysicalExtinguish(prop.transform.TransformPoint(Vector3.up * .22f)))
+                {
+                    prop.Holder.Pulse(.5f);
+                    fireBottle = prop;
+                    fireSplashUntil = Time.time + .32f;
+                    prop.poured = true;
+                    return;
+                }
+                if (Game.FireActive && !Game.HasBlood && prop.IsHeld && helper &&
+                    Vector3.Distance(prop.transform.position, helper.position + Vector3.up * 1.1f) < .48f)
+                {
+                    if (Time.time >= nextDonorAttempt) { nextDonorAttempt = Time.time + 1f; Game.PhysicalDrawBlood(); }
+                    prop.poured = Game.HasBlood;
+                    return;
+                }
+                if (DoseBloodAtCup(prop)) return;
+            }
             if (prop.kind == PropKind.Shaker && prop.recipe >= 0)
             {
                 var shape = prop.GetComponent<Collider>();
@@ -285,10 +319,9 @@ namespace Zombar
                 if (new Vector2(delta.x, delta.z).magnitude > 0.13f || delta.y < 0 || delta.y > 0.4f) continue;
                 if (prop.kind == PropKind.Shaker && TransferDrink(prop, candidate)) { prop.poured = true; return; }
             }
-            if (prop.kind == PropKind.BloodBottle && Game.PhysicalExtinguish(mouth)) { prop.poured = true; return; }
             // A sink discards a bad mixture without creating free ingredients.
             if (prop.kind == PropKind.Shaker && Vector3.Distance(mouth, new Vector3(1.35f, 1.15f, -0.45f)) < 0.35f)
-            { prop.blood = prop.eyes = prop.flesh = 0; prop.recipe = -1; prop.mixed = 0; prop.poured = true; Game.Tell("Шейкер промыт."); }
+            { prop.extra = null; prop.blood = prop.eyes = prop.flesh = 0; prop.recipe = -1; prop.mixed = 0; prop.poured = true; Game.Tell("Шейкер промыт."); }
             if (prop.kind == PropKind.BloodBottle && helper != null && Vector3.Distance(mouth, helper.position + Vector3.up * 1.1f) < 0.35f)
             { Game.PhysicalDrawBlood(); prop.poured = true; }
         }
@@ -327,13 +360,13 @@ namespace Zombar
             StopAllCoroutines();
             foreach (var prop in BarProp.All.ToArray())
             {
-                if (prop.kind == PropKind.Eye || prop.kind == PropKind.Flesh) { Destroy(prop.gameObject); continue; }
+                if (prop.kind == PropKind.Eye || prop.kind == PropKind.Flesh || prop.kind == PropKind.Mushroom || prop.kind == PropKind.FishBones) { Destroy(prop.gameObject); continue; }
                 prop.ResetHome();
                 if (prop.attachedLimb != null) prop.attachedLimb.localScale = Vector3.one;
                 foreach (var renderer in prop.GetComponentsInChildren<Renderer>()) renderer.enabled = true;
                 if (prop.kind == PropKind.Glass) SetLiquid(prop, false);
             }
-            lastPositions.Clear(); selectedOffer = null; injection = wipeDistance = 0; pumpDown = false;
+            lastPositions.Clear(); selectedOffer = null; injection = wipeDistance = 0;
             refillAt = Time.time + 0.5f;
         }
         private void OnDestroy() { if (stream != null) { Destroy(stream.sharedMaterial); Destroy(stream.gameObject); } }

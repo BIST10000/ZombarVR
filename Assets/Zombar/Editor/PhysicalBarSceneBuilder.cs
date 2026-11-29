@@ -42,6 +42,7 @@ namespace ZombarEditor
             }
             var workbench = new GameObject("Physical Workbench");
             var bar = workbench.AddComponent<PhysicalBar>();
+            QuestBuild.AssignControllerModels(bar);
             bar.workSurface = workbench.transform;
             AddProp(bar, PropKind.BloodBottle, new Vector3(-0.95f, 1.23f, -0.5f), "КРОВЬ · поднесите флягу к кольцу чаши");
             bar.shaker = AddProp(bar, PropKind.Shaker, new Vector3(-0.1f, 1.23f, -0.42f), "ШЕЙКЕР · ингредиенты + 5 встряхиваний");

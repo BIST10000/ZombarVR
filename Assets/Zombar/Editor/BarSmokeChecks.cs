@@ -130,12 +130,30 @@ namespace ZombarEditor
 
                 game.RestartRound();
                 Call(game, "StartFire");
-                Call(game, "ExtinguishFire");
+                var hand = Array.Find(UnityEngine.Object.FindObjectsByType<BarHand>(), h => h.node == UnityEngine.XR.XRNode.RightHand);
+                Check(hand.transform.Find("XR Controller Right(Clone)") != null, "right XRI controller visual is present");
+                bottle.ResetHome();
+                bottle.transform.position = new Vector3(1.35f,1.25f,-.71f);
+                Call(PhysicalBar.Instance,"Update");
+                Check(game.FireActive, "resting bottle cannot extinguish fire");
+                Check(bottle.Grab(hand), "grab emergency bottle");
+                Call(PhysicalBar.Instance,"Update");
+                bottle.ResetHome();
                 Check(!(bool)Read(game, "fireActive") && (int)Read(game, "blood") == 1, "blood extinguishes fire");
                 Set(game, "floodActive", true);
-                Call(game, "PumpFlood"); Call(game, "PumpFlood"); Call(game, "PumpFlood");
+                var waitingGuest = patrons[0];
+                float beforeFlood = (float)Read(waitingGuest,"patience");
+                
+                Call(game,"TickPatrons",1f);
+                Check((float)Read(waitingGuest,"patience") == beforeFlood-2f,"overdue flood reduces waiting patience");
+                game.TurnValve(180); Check(game.FloodActive,"half turn alone does not close basic valve"); game.TurnValve(180);
                 Check(!(bool)Read(game, "floodActive"), "flood drained");
-                passed.Add("Fire consumes blood; flood requires three pumps");
+                Call(game,"BuyEquipment",BarAction.BuySprinkler);
+                Call(game,"StartFire");
+                Set(game,"fireLeft",25f);
+                Call(game,"Update");
+                Check(!game.FireActive && !game.AutoSuppression && (int)Read(game,"blood")==1,"sprinkler spends its independent charge");
+                passed.Add("Upright bottle, automatic sprinkler, valve rotation and flood patience penalty");
 
                 game.RestartRound();
                 Call(game, "UpgradeStrength");
@@ -146,7 +164,38 @@ namespace ZombarEditor
                 Call(game, "BuyEquipment", BarAction.BuyIceBox);
                 Call(game, "BuyEquipment", BarAction.BuyIceBox);
                 Check((bool)Read(game, "iceBox") && (int)Read(game, "money") == 24, "equipment charged once");
-                passed.Add("Perk and equipment economy");
+                Set(game,"money",60);
+                Set(game,"traderIn",0f);
+                Call(game,"Update");
+                var visit = Read(game,"trader");
+                Check(visit != null && Mathf.Abs((float)Read(visit,"leavesAt")-Time.time-180f)<.1f,"timed three-minute merchant visit");
+                var merchant=(GameObject)Read(visit,"root");
+                var idle = merchant.GetComponentInChildren<Animation>();
+                Check(idle && idle.clip && merchant.GetComponentsInChildren<MeshFilter>().Length >= 6,
+                    "animated merchant model with articulated limbs");
+                BarBatchValidation.CaptureMerchant(merchant.transform);
+                var card=BarProp.All.Find(p=>p.offer==BarAction.BouncerService && p.kind==PropKind.Offer);
+                var coin=BarProp.All.Find(p=>p.kind==PropKind.Coin);
+                card.transform.position=coin.transform.position=PhysicalBar.Instance.checkout.position;
+                Call(PhysicalBar.Instance,"Update");
+                game.PhysicalPurchase(BarAction.TitanService);
+                game.PhysicalPurchase(BarAction.CourierService);
+                Check((int)Read(game,"money")==18 && game.DeliveryActive,"merchant charges per service");
+                Set(visit,"leavesAt",Time.time-.01f);
+                Call(game,"Update");
+                Check(Read(game,"trader")==null && game.DeliveryActive,"merchant leaves while bought service continues");
+                var courierGlass = BarProp.All.Find(p=>p.kind==PropKind.Glass);
+                courierGlass.recipe = game.CurrentOrder;
+                Call(courierGlass,"FixedUpdate");
+                Check(!courierGlass.Body.useGravity && courierGlass.Body.linearVelocity.magnitude > .1f,
+                    "courier moves a released matching glass");
+                courierGlass.ResetHome();
+                Call(game,"TitanStrike");
+                Check(game.RightArmDisabled==false && game.LeftArmDisabled==false && (bool)Read(game,"eyeInjured"),"insured titan strike");
+                Set(patrons[0],"patience",0f);
+                Call(game,"TickPatrons",.1f);
+                Check((int)Read(game,"bouncerCharges")==1,"bouncer prevents an incident");
+                passed.Add("Perk, equipment and merchant service economy");
 
                 Call(game, "DamagePlayer", "test"); Call(game, "DamagePlayer", "test"); Call(game, "DamagePlayer", "test");
                 Check(game.GameOver, "three hits end shift");

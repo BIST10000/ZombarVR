@@ -28,7 +28,9 @@ namespace ZombarEditor
             var scene = EditorSceneManager.OpenScene("Assets/Scenes/ZombieBar.unity");
             if (UnityEngine.Object.FindAnyObjectByType<PhysicalBar>() == null)
                 throw new BuildFailedException("Build the physical bar scene first: НЕКРО-ПАБ/Построить физический бар.");
+            AssignControllerModels(UnityEngine.Object.FindAnyObjectByType<PhysicalBar>());
             IngredientModels.Prepare();
+            PrepareMerchant();
             foreach (string recipe in new[] {"Кровавый флип", "Гнилой сауэр", "Глазной хайбол"})
             {
                 var marker = GameObject.Find("Ингредиент · " + recipe);
@@ -38,8 +40,151 @@ namespace ZombarEditor
             CompleteRoom();
             InstallMixer();
             TaproomArt.Apply();
+            DressDiningRoom();
             PrepareMusic();
             EditorSceneManager.SaveScene(scene);
+        }
+
+        private static void PrepareMerchant()
+        {
+            const string source = "Assets/Zombar/Art/External/Graveyard/";
+            const string prefab = "Assets/Zombar/Resources/PhysicalBar/ZombieMerchant.prefab";
+            if (AssetDatabase.LoadAssetAtPath<GameObject>(prefab)) return;
+            var importer = (ModelImporter)AssetImporter.GetAtPath(source+"Zombie.fbx");
+            importer.animationType = ModelImporterAnimationType.Legacy;
+            importer.SaveAndReimport();
+            var root = new GameObject("ZombieMerchant");
+            try
+            {
+                var model = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(source+"Zombie.fbx"),root.transform);
+                var material = AssetDatabase.LoadAssetAtPath<Material>(source+"Merchant.mat");
+                if (!material)
+                {
+                    material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+                    material.SetTexture("_BaseMap",AssetDatabase.LoadAssetAtPath<Texture2D>(source+"colormap.png"));
+                    material.SetFloat("_Smoothness",.22f);
+                    AssetDatabase.CreateAsset(material,source+"Merchant.mat");
+                }
+                var renderers = model.GetComponentsInChildren<Renderer>();
+                var bounds = renderers[0].bounds;
+                foreach(var renderer in renderers)
+                {
+                    bounds.Encapsulate(renderer.bounds);
+                    var slots=renderer.sharedMaterials;
+                    for(int i=0;i<slots.Length;i++) slots[i]=material;
+                    renderer.sharedMaterials=slots;
+                }
+                float scale=1.8f/bounds.size.y;
+                model.transform.localScale*=scale;
+                model.transform.localPosition-=scale*new Vector3(bounds.center.x,bounds.min.y,bounds.center.z);
+                var anim=model.GetComponentInChildren<Animation>();
+                if(anim)
+                    foreach(AnimationState state in anim)
+                        if(state.name.ToLowerInvariant().EndsWith("idle"))
+                        { anim.clip=state.clip; anim.wrapMode=WrapMode.Loop; anim.playAutomatically=true; break; }
+                PrefabUtility.SaveAsPrefabAsset(root,prefab);
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        internal static void AssignControllerModels(PhysicalBar bar)
+        {
+            const string controllers = "Assets/Samples/XR Interaction Toolkit/3.5.1/Starter Assets/Prefabs/Controllers/";
+            bar.leftController = AssetDatabase.LoadAssetAtPath<GameObject>(controllers + "XR Controller Left.prefab");
+            bar.rightController = AssetDatabase.LoadAssetAtPath<GameObject>(controllers + "XR Controller Right.prefab");
+            if (!bar.leftController || !bar.rightController) throw new BuildFailedException("Missing XRI controller prefabs");
+        }
+
+        [InitializeOnLoadMethod]
+        static void RegisterDiningSceneUpgrade()
+        {
+            if (Application.isBatchMode) return;
+            EditorSceneManager.sceneOpened += (scene, mode) => UpgradeDiningScene();
+            EditorApplication.delayCall += UpgradeDiningScene;
+        }
+
+        static void UpgradeDiningScene()
+        {
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            if (EditorApplication.isPlayingOrWillChangePlaymode || scene.path != "Assets/Scenes/ZombieBar.unity" ||
+                GameObject.Find("Гостевые столы") || !GameObject.Find("Меню на доске")) return;
+            DressDiningRoom();
+            EditorSceneManager.MarkSceneDirty(scene);
+        }
+
+        static void DressDiningRoom()
+        {
+            var board = GameObject.Find("Меню на доске");
+            if (board) board.transform.position = TaproomArt.MenuBoardPosition;
+            var wall = GameObject.Find("Стена за гостями");
+            var room = GameObject.Find("CC0 Environment");
+            if (wall && room)
+            {
+                float face = wall.GetComponent<Renderer>().bounds.min.z;
+                foreach (Transform fixture in room.transform)
+                {
+                    if (!fixture.name.StartsWith("Window")) continue;
+                    float rear = float.NegativeInfinity;
+                    foreach (var part in fixture.GetComponentsInChildren<Renderer>())
+                        rear = Mathf.Max(rear,part.bounds.max.z);
+                    if (!float.IsInfinity(rear)) fixture.position += Vector3.forward * (face + .003f - rear);
+                }
+            }
+            foreach (var text in UnityEngine.Object.FindObjectsByType<TextMesh>())
+            {
+                if (!text.text.StartsWith("РЕЦЕПТЫ") && !text.text.StartsWith("МЕНЮ\n")) continue;
+                var menu = new System.Text.StringBuilder("МЕНЮ\n");
+                for (int i=0; i<CocktailRecipes.Names.Length; i++)
+                    menu.AppendLine(CocktailRecipes.Names[i] + " — " + CocktailRecipes.Formula(i));
+                text.text = menu.ToString();
+                text.transform.position = TaproomArt.MenuBoardPosition + Vector3.forward * .019f;
+                text.transform.rotation = Quaternion.Euler(0,180,0);
+                text.transform.localScale = Vector3.one;
+                var layout = text.GetComponent<BarLabelLayout>();
+                if (layout != null) { layout.width = 1.65f; layout.height = .92f; }
+            }
+            var worktop = GameObject.Find("Рабочая поверхность");
+            if (worktop) worktop.GetComponent<Renderer>().enabled = false;
+            var signs = GameObject.Find("Памятки на стойке");
+            var wood = AssetDatabase.LoadAssetAtPath<Material>("Assets/Zombar/Art/Materials/WeatheredWood.mat");
+            if (signs) foreach (Transform sign in signs.transform)
+            {
+                var face = sign.GetComponent<MeshFilter>();
+                if (face) sign.GetComponent<Renderer>().sharedMaterial = wood;
+            }
+            if (GameObject.Find("Гостевые столы")) return;
+            var root = new GameObject("Гостевые столы").transform;
+            var oak = AssetDatabase.LoadAssetAtPath<Material>("Assets/Zombar/Art/Materials/WeatheredWood.mat");
+            void Place(string model, Vector3 at, float height, float angle)
+            {
+                var item = (GameObject)PrefabUtility.InstantiatePrefab(Resources.Load<GameObject>("PhysicalBar/Models/"+model),root);
+                item.transform.SetPositionAndRotation(at,Quaternion.Euler(0,angle,0));
+                var parts = item.GetComponentsInChildren<Renderer>();
+                var bounds = parts[0].bounds;
+                foreach (var part in parts) { bounds.Encapsulate(part.bounds); part.sharedMaterial = oak; }
+                float scale = height / bounds.size.y;
+                item.transform.localScale *= scale;
+                item.transform.position += (at - new Vector3(bounds.center.x,bounds.min.y,bounds.center.z))*scale;
+                foreach(var mesh in item.GetComponentsInChildren<MeshFilter>()) mesh.gameObject.AddComponent<MeshCollider>().sharedMesh = mesh.sharedMesh;
+            }
+            RoomPart(root,"Полка коктейлей",new Vector3(1.30f,1.115f,-4.03f),new Vector3(1.9f,.075f,.44f),oak);
+            foreach(float x in new[]{.67f,1.30f,1.93f})
+            {
+                var glass = PhysicalBar.MakeVisual("Glass", root, Vector3.one,Color.white);
+                glass.transform.position = new Vector3(x,1.153f,-4.01f);
+                var liquid = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                liquid.transform.SetParent(glass.transform,false);
+                liquid.transform.localPosition = Vector3.up*.14f;
+                liquid.transform.localScale = new Vector3(.064f,.004f,.064f);
+                liquid.GetComponent<Renderer>().sharedMaterial = Resources.Load<Material>("PhysicalBar/BloodStream");
+                UnityEngine.Object.DestroyImmediate(liquid.GetComponent<Collider>());
+            }
+            foreach(float side in new[]{-1f,1f})
+            {
+                Place("tableRound",new Vector3(side*3.25f,0,3.15f),.77f,0);
+                Place("chairRounded",new Vector3(side*3.25f,0,2.48f),.90f,180);
+            }
+            Place("doorwayFront",new Vector3(5.45f,0,5.98f),3.12f,0);
         }
 
         static void PrepareMusic()
@@ -159,18 +304,6 @@ namespace ZombarEditor
             }
             var sink = GameObject.Find("Раковина · слить смесь");
             if (sink != null) sink.transform.position = new Vector3(1.35f,1.225f,-.45f);
-            foreach (var text in UnityEngine.Object.FindObjectsByType<TextMesh>())
-            {
-                if (!text.text.StartsWith("РЕЦЕПТЫ") && !text.text.StartsWith("МЕНЮ\n")) continue;
-                var menu = new System.Text.StringBuilder("МЕНЮ\n");
-                for (int i=0; i<CocktailRecipes.Names.Length; i++)
-                    menu.AppendLine(CocktailRecipes.Names[i] + " — " + CocktailRecipes.Formula(i));
-                text.text = menu.ToString();
-                text.transform.position = new Vector3(-2.95f,2.12f,5.97f);
-                text.transform.localScale = Vector3.one;
-                var layout = text.GetComponent<BarLabelLayout>();
-                if (layout != null) { layout.width = 1.65f; layout.height = .92f; }
-            }
             var rig = UnityEngine.Object.FindAnyObjectByType<BarPlayerInput>();
             if (rig != null)
             {

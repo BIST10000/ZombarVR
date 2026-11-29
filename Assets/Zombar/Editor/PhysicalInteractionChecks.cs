@@ -48,6 +48,7 @@ namespace ZombarEditor
                     for (int n=0; n<portions.x; n++) Check(bar.AddIngredient(shaker,PropKind.BloodBottle), "blood portion");
                     for (int n=0; n<portions.y; n++) Check(bar.AddIngredient(shaker,PropKind.Eye), "eye portion");
                     for (int n=0; n<portions.z; n++) Check(bar.AddIngredient(shaker,PropKind.Flesh), "flesh portion");
+                    if (CocktailRecipes.Extra(index) is PropKind extra) Check(bar.AddIngredient(shaker,extra),"special ingredient");
                     var motor = bar.GetComponent<BarMixer>();
                     Check(motor.Press(), "mixer starts for recipe " + index);
                     typeof(BarMixer).GetField("finishesAt",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(motor,Time.time - .01f);
@@ -155,11 +156,12 @@ namespace ZombarEditor
                 Physics.SyncTransforms();
                 Check(Vector3.Distance(glass.transform.position,glass.home)<.001f &&
                     Vector3.Distance(glass.Body.position,glass.home)<.001f,"served glass returns home through physics sync");
+                Check(physical.Dining && physical.order == -1,"served guest leaves queue with drink");
                 int money=(int)typeof(ZombieBarGame).GetField("money",flags).GetValue(game);
                 typeof(PhysicalBar).GetMethod("Update",flags).Invoke(bar,null);
                 Check((int)typeof(ZombieBarGame).GetField("money",flags).GetValue(game)==money,"handoff cannot pay twice");
                 Check(PhysicalPatron.All.Any(p=>p.GetComponentInChildren<SkinnedMeshRenderer>()!=null),"characters are rigged meshes");
-                return "Nine recipes, visible intake, solid enclosure, grip exclusivity, throw physics, decanting, invalid mixture and one-time handoff";
+                return "Eleven recipes, visible intake, solid enclosure, grip exclusivity, throw physics, decanting, invalid mixture and one-time handoff";
             }
             finally
             {
