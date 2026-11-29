@@ -19,7 +19,10 @@ namespace ZombarEditor
                 PhysicalBarSceneBuilder.Build();
             else if (Array.IndexOf(Environment.GetCommandLineArgs(), "-refreshCharacters") >= 0)
                 ExternalCharacterBuilder.BuildAll();
-            QuestBuild.PrepareScene();
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-validateExistingScene") >= 0)
+                EditorSceneManager.OpenScene("Assets/Scenes/ZombieBar.unity");
+            else
+                QuestBuild.PrepareScene();
             SessionState.SetBool("Zombar.Validation.OptionsEnabled", EditorSettings.enterPlayModeOptionsEnabled);
             SessionState.SetInt("Zombar.Validation.Options", (int)EditorSettings.enterPlayModeOptions);
             // Recreate runtime registries exactly as a fresh player launch does.

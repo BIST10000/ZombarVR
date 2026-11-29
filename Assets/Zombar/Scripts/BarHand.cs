@@ -12,6 +12,7 @@ namespace Zombar
         public Camera view;
         public Vector3 Velocity { get; private set; }
         public BarProp Held { get; private set; }
+        public bool CanInteract => isActiveAndEnabled && trackedLastFrame;
         private Vector3 previous;
         private bool gripWasDown;
         private bool trackedLastFrame;

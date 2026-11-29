@@ -18,6 +18,7 @@ namespace Zombar
         private UnityEngine.UI.Text ticketTitle, ticketRecipe, ticketAction, ticketStation;
         private RectTransform ticket;
         private UnityEngine.UI.Text ticketStages;
+        private int displayedStage = int.MinValue;
 
         public void Initialize(Camera camera)
         {
@@ -115,10 +116,12 @@ namespace Zombar
         public void SetWorkflow(string station, string title, string recipe, string action, int stage)
         {
             if (ticket == null) return;
-            ticketStation.text = station;
-            ticketTitle.text = title;
-            ticketRecipe.text = recipe;
-            ticketAction.text = action;
+            if (ticketStation.text != station) ticketStation.text = station;
+            if (ticketTitle.text != title) ticketTitle.text = title;
+            if (ticketRecipe.text != recipe) ticketRecipe.text = recipe;
+            if (ticketAction.text != action) ticketAction.text = action;
+            if (displayedStage == stage) return;
+            displayedStage = stage;
             if (stage < 0) { ticketStages.text = ""; return; }
             const string muted = "#A8B4B0";
             const string active = "#FFE0A1";

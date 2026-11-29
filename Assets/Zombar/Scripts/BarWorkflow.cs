@@ -7,6 +7,8 @@ namespace Zombar
         private LineRenderer intake, handoff, hazardRing;
         private TextMesh hazardLabel;
         private Material markerMaterial;
+        private int displayedFireSeconds = int.MinValue;
+        private string fireWarning;
 
         private void Start()
         {
@@ -45,14 +47,16 @@ namespace Zombar
         private void LateUpdate()
         {
             var game = ZombieBarGame.Instance;
-            var shaker = PhysicalBar.Instance.shaker;
+            var bar = PhysicalBar.Instance;
+            var shaker = bar != null ? bar.shaker : null;
             if (game == null || game.Hud == null || shaker == null) return;
+            var camera = Camera.main;
             intake.enabled = !game.GameOver && shaker.recipe < 0 && !shaker.IsHeld;
             int order = game.CurrentOrder;
             string title = order < 0 ? "Ожидайте гостя" : CocktailRecipes.Names[order];
             string step;
             var glass = BarProp.All.Find(p => p.kind == PropKind.Glass && p.recipe >= 0);
-            var recipient = glass == null ? null : PhysicalPatron.All.Find(p => !p.Defeated && !p.Approaching && p.order == glass.recipe);
+            var recipient = glass == null ? null : PhysicalPatron.FindRecipient(glass.recipe);
             handoff.enabled = !game.GameOver && recipient != null;
             if (recipient != null)
             {
@@ -63,8 +67,9 @@ namespace Zombar
             }
             if (game.GameOver) step = "Смена окончена. Возьмите колокольчик и встряхните.";
             else if (game.FireActive) step = game.FireInstruction;
-            else if (PhysicalBar.Instance.GetComponent<BarMixer>()?.Running == true) step = "Миксер работает. Подождите готовности.";
-            else if (glass != null) step = recipient != null ? "Отпустите бокал в кольце " + (recipient.transform.position.x < 0 ? "слева" : "справа") : "Сейчас такой напиток никто не заказывал";
+            else if (bar.Mixer.Running) step = "Миксер работает. Подождите готовности.";
+            else if (glass != null) step = recipient == null ? "Сейчас такой напиток никто не заказывал" :
+                recipient.transform.position.x < 0 ? "Отпустите бокал в кольце слева" : "Отпустите бокал в кольце справа";
             else if (shaker.recipe >= 0) step = "Поднесите пустой бокал справа к чаше.";
             else if (order >= 0 && shaker.extra == CocktailRecipes.Extra(order) && CocktailRecipes.Portions[order] == new Vector3Int(shaker.blood, shaker.eyes, shaker.flesh))
                 step = "Чашу в гнездо. Нажмите кнопку миксера.";
@@ -72,16 +77,19 @@ namespace Zombar
                 shaker.eyes > CocktailRecipes.Portions[order].y || shaker.flesh > CocktailRecipes.Portions[order].z))
                 step = "Лишний ингредиент.\nНаклоните шейкер над сливом справа.";
             else step = "Добавьте ингредиенты в кольцо чаши.";
-            var guest = recipient != null ? recipient : PhysicalPatron.All.Find(p => !p.Defeated && !p.Approaching && p.order == order);
+            var guest = recipient != null ? recipient : PhysicalPatron.FindRecipient(order);
             string station = guest == null ? "НЕКРО-ПАБ" : guest.transform.position.x < 0 ? "ЗАКАЗ   /   СЛЕВА" : "ЗАКАЗ   /   СПРАВА";
             var portions = new Vector3Int(shaker.blood, shaker.eyes, shaker.flesh);
             int stage = glass != null || shaker.recipe >= 0 ? 2 : order >= 0 && portions == CocktailRecipes.Portions[order] ? 1 : 0;
-            hazardRing.enabled = false;
-            hazardLabel.gameObject.SetActive(false);
             if (!game.GameOver && (game.FireActive || game.FloodActive))
             {
                 bool fire = game.FireActive;
-                string warning = fire ? $"ПОЖАР • {game.FireSeconds} с" : "ПОТОП";
+                if (fire && displayedFireSeconds != game.FireSeconds)
+                {
+                    displayedFireSeconds = game.FireSeconds;
+                    fireWarning = $"ПОЖАР • {displayedFireSeconds} с";
+                }
+                string warning = fire ? fireWarning : "ПОТОП";
                 string detail = fire ? (game.SprinklerInstalled ? "Спринклер • ущерб 3 жет." : "Ущерб при просрочке • 6 жет.") : "Терпение убывает вдвое быстрее";
                 string action = fire ? game.FireInstruction : (UnityEngine.XR.XRSettings.isDeviceActive ? "Возьмите обод и вращайте по часовой." : "Зажмите ЛКМ на ободе, ведите мышь вправо.");
                 var bottle = BarProp.All.Find(p=>p.kind==PropKind.BloodBottle);
@@ -96,9 +104,9 @@ namespace Zombar
                         caption = "1 • ВОЗЬМИТЕ ФЛЯГУ";
                         action = "Возьмите отмеченную флягу с кровью.";
                     }
-                    else if (!game.HasBlood && PhysicalBar.Instance.helper)
+                    else if (!game.HasBlood && bar.helper)
                     {
-                        target = PhysicalBar.Instance.helper.position + Vector3.up*1.1f;
+                        target = bar.helper.position + Vector3.up*1.1f;
                         caption = "ПОПОЛНИТЕ КРОВЬ";
                     }
                     else { target = ZombieBarGame.FirePosition+Vector3.up*.25f; caption = "2 • ПОДНЕСИТЕ ФЛЯГУ"; }
@@ -107,19 +115,21 @@ namespace Zombar
                 hazardRing.enabled = true;
                 hazardRing.transform.localScale = Vector3.one*(fire && bottle && bottle.IsHeld ? 2.3f : 1.4f);
                 hazardRing.transform.position = target-Vector3.up*.25f*hazardRing.transform.localScale.y;
-                hazardLabel.gameObject.SetActive(true);
+                if (!hazardLabel.gameObject.activeSelf) hazardLabel.gameObject.SetActive(true);
                 hazardLabel.transform.position = target+Vector3.up*.32f;
-                if (Camera.main) hazardLabel.transform.rotation = Quaternion.LookRotation(hazardLabel.transform.position-Camera.main.transform.position);
-                hazardLabel.text = caption;
+                if (camera) hazardLabel.transform.rotation = Quaternion.LookRotation(hazardLabel.transform.position-camera.transform.position);
+                if (hazardLabel.text != caption) hazardLabel.text = caption;
                 if (fire && game.AutoSuppression) action = "Спринклер тушит огонь резервной кровью.";
                 game.Hud.SetWorkflow(fire ? "АВАРИЯ" : detail,warning,fire ? detail : game.FloodInstruction,action,-1);
                 return;
             }
+            hazardRing.enabled = false;
+            if (hazardLabel.gameObject.activeSelf) hazardLabel.gameObject.SetActive(false);
             var offer = BarProp.All.Find(p=>p.kind==PropKind.Offer && p.IsHeld);
-            if (!offer) offer = PhysicalBar.Instance.CheckoutOffer;
-            if (!offer && Camera.main)
+            if (!offer) offer = bar.CheckoutOffer;
+            if (!offer && camera)
             {
-                var view=Camera.main.transform;
+                var view=camera.transform;
                 float best=.985f;
                 foreach(var item in BarProp.All)
                 {

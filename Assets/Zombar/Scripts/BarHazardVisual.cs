@@ -7,12 +7,14 @@ namespace Zombar
     public sealed class BarHazardVisual : MonoBehaviour
     {
         private readonly List<Transform> animated = new List<Transform>();
+        private readonly List<Material> materials = new List<Material>();
         private bool isFire;
         private Light glow;
         private float seed;
 
-        public void Initialize(bool fire)
+        public void Initialize(bool fire, Material markerMaterial)
         {
+            materials.Add(markerMaterial);
             isFire = fire;
             seed = Random.Range(0f, 10f);
             if (isFire) BuildFire(); else BuildFlood();
@@ -20,6 +22,8 @@ namespace Zombar
 
         private void BuildFire()
         {
+            var redFlame = CreateMaterial(new Color(1f, 0.16f, 0.025f), true);
+            var orangeFlame = CreateMaterial(new Color(1f, 0.55f, 0.025f), true);
             for (int i = 0; i < 9; i++)
             {
                 GameObject flame = GameObject.CreatePrimitive(PrimitiveType.Sphere);
@@ -28,7 +32,7 @@ namespace Zombar
                 flame.transform.localPosition = new Vector3(Random.Range(-0.48f, 0.48f), Random.Range(0.15f, 0.65f), Random.Range(-0.35f, 0.35f));
                 flame.transform.localScale = new Vector3(0.25f, Random.Range(0.5f, 1.15f), 0.25f);
                 RemoveCollider(flame);
-                flame.GetComponent<Renderer>().sharedMaterial = Material(new Color(1f, i % 2 == 0 ? 0.16f : 0.55f, 0.025f), true);
+                flame.GetComponent<Renderer>().sharedMaterial = i % 2 == 0 ? redFlame : orangeFlame;
                 animated.Add(flame.transform);
             }
             GameObject lightObject = new GameObject("Свет пожара");
@@ -50,8 +54,9 @@ namespace Zombar
             water.transform.localPosition = new Vector3(0f, 0.015f, 0f);
             water.transform.localScale = new Vector3(5.4f, 0.06f, 4.2f);
             RemoveCollider(water);
-            water.GetComponent<Renderer>().sharedMaterial = Material(new Color(0.035f, 0.28f, 0.38f, 0.62f), false, true);
+            water.GetComponent<Renderer>().sharedMaterial = CreateMaterial(new Color(0.035f, 0.28f, 0.38f, 0.62f), false, true);
             animated.Add(water.transform);
+            var splashMaterial = CreateMaterial(new Color(0.25f, 0.75f, 0.88f, 0.7f), true, true);
             for (int i = 0; i < 7; i++)
             {
                 GameObject pipeDrop = GameObject.CreatePrimitive(PrimitiveType.Sphere);
@@ -60,7 +65,7 @@ namespace Zombar
                 pipeDrop.transform.localPosition = new Vector3(Random.Range(-2f, 2f), 0.09f, Random.Range(-1.5f, 1.5f));
                 pipeDrop.transform.localScale = new Vector3(0.28f, 0.025f, 0.28f);
                 RemoveCollider(pipeDrop);
-                pipeDrop.GetComponent<Renderer>().sharedMaterial = Material(new Color(0.25f, 0.75f, 0.88f, 0.7f), true, true);
+                pipeDrop.GetComponent<Renderer>().sharedMaterial = splashMaterial;
                 animated.Add(pipeDrop.transform);
             }
             CreateParticles(new Color(0.25f, 0.75f, 0.9f, 0.6f), 0.06f, 0.35f, 12f, false);
@@ -86,7 +91,7 @@ namespace Zombar
             shape.radius = 0.45f;
             particleObject.transform.localRotation = Quaternion.Euler(up ? -90f : 0f, 0f, 0f);
             ParticleSystemRenderer renderer = particleObject.GetComponent<ParticleSystemRenderer>();
-            renderer.sharedMaterial = Material(color, true, color.a < 1f);
+            renderer.sharedMaterial = CreateMaterial(color, true, color.a < 1f);
         }
 
         private void Update()
@@ -122,7 +127,7 @@ namespace Zombar
             if (collider != null) Destroy(collider);
         }
 
-        private static Material Material(Color color, bool emission, bool transparent = false)
+        private Material CreateMaterial(Color color, bool emission, bool transparent = false)
         {
             Shader shader = Shader.Find("Universal Render Pipeline/Lit");
             if (shader == null) shader = Shader.Find("Standard");
@@ -142,7 +147,13 @@ namespace Zombar
                 material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
                 material.renderQueue = (int)RenderQueue.Transparent;
             }
+            materials.Add(material);
             return material;
+        }
+
+        private void OnDestroy()
+        {
+            foreach (var material in materials) Destroy(material);
         }
     }
 }

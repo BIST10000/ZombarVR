@@ -22,6 +22,7 @@ namespace Zombar
             public bool angry;
             public bool giant;
             public bool corpse;
+            public int displayedPatience = int.MinValue;
         }
 
         private sealed class Trader
@@ -66,12 +67,27 @@ namespace Zombar
         public bool FloodActive => floodActive;
         public float ValveAngle { get; private set; }
         private float ValveTarget => drainUpgrade ? 180f : 360f;
-        public string FloodInstruction => $"Вентиль у задней стены • {Mathf.RoundToInt(100*ValveAngle/ValveTarget)}% • терпение ×2";
+        private int displayedFloodProgress = -1;
+        private string floodInstruction;
+        public string FloodInstruction
+        {
+            get
+            {
+                int progress = Mathf.RoundToInt(100 * ValveAngle / ValveTarget);
+                if (progress != displayedFloodProgress)
+                {
+                    displayedFloodProgress = progress;
+                    floodInstruction = $"Вентиль у задней стены • {progress}% • терпение ×2";
+                }
+                return floodInstruction;
+            }
+        }
         public int FireSeconds => Mathf.CeilToInt(fireLeft);
         public bool SprinklerInstalled => sprinkler;
         public bool AutoSuppression => sprinklerCharged;
         public bool Installed(BarAction item) => item == BarAction.BuySprinkler && sprinkler ||
             item == BarAction.BuyDrain && drainUpgrade || item == BarAction.BuyIceBox && iceBox;
+        private (int level, string text) strengthOffer, qualityOffer;
         public string OfferDescription(BarAction offer)
         {
             switch(offer)
@@ -81,8 +97,14 @@ namespace Zombar
                 case BarAction.CourierService: return "Курьер · 16 жет. • доставка бокалов на 2 минуты";
                 case BarAction.BuySprinkler: return "Спринклер · 16 жет. • сам погасит один пожар. Затем +10 с на тушение.";
                 case BarAction.BuyDrain: return "Редуктор · 16 жет. • пол-оборота вентиля вместо полного";
-                case BarAction.UpgradeStrength: return $"Сила · {12+10*strengthLevel} жет. • +1 урона за удар";
-                case BarAction.UpgradeQuality: return $"Рецепты · {12+10*qualityLevel} жет. • выше качество и оплата";
+                case BarAction.UpgradeStrength:
+                    if (strengthOffer.text == null || strengthOffer.level != strengthLevel)
+                        strengthOffer = (strengthLevel, $"Сила · {12 + 10 * strengthLevel} жет. • +1 урона за удар");
+                    return strengthOffer.text;
+                case BarAction.UpgradeQuality:
+                    if (qualityOffer.text == null || qualityOffer.level != qualityLevel)
+                        qualityOffer = (qualityLevel, $"Рецепты · {12 + 10 * qualityLevel} жет. • выше качество и оплата");
+                    return qualityOffer.text;
                 default: return "Холодильник · 16 жет. • двойной выход плоти";
             }
         }
@@ -94,7 +116,7 @@ namespace Zombar
         public bool PhysicalExtinguish(Vector3 pourPosition)
         {
             if (gameOver || !fireActive || blood < 1) return false;
-            var fire = GameObject.Find("ПОЖАР");
+            var fire = fireVisual;
             if (fire == null || Vector3.Distance(pourPosition, fire.transform.position + Vector3.up * 0.25f) > 0.72f) return false;
             ExtinguishFire(); return true;
         }
@@ -133,6 +155,7 @@ namespace Zombar
         private bool drainUpgrade;
         private bool fireActive;
         private bool floodActive;
+        private GameObject fireVisual, floodVisual;
         private bool gameOver;
         private bool rightArmDisabled;
         private bool leftArmDisabled;
@@ -514,9 +537,11 @@ namespace Zombar
                 pendingSigns.Remove(patron.id);
             }
             if (patron.sign == null) return;
-            string mood = patron.angry ? "БУЯНИТ" : "ЖДЁТ";
-            string countdown = patron.angry ? "" : " " + Mathf.CeilToInt(patron.patience) + "с";
-            patron.sign.text = (patron.giant ? "ТИТАН · " : "") + patron.recipe + "\n" + mood + countdown;
+            int seconds = patron.angry ? -1 : Mathf.Max(0, Mathf.CeilToInt(patron.patience));
+            if (patron.displayedPatience == seconds) return;
+            patron.displayedPatience = seconds;
+            string mood = patron.angry ? "БУЯНИТ" : $"ЖДЁТ {seconds}с";
+            patron.sign.text = (patron.giant ? "ТИТАН · " : "") + patron.recipe + "\n" + mood;
             patron.sign.color = patron.angry ? new Color(1f, 0.35f, 0.24f) : Color.white;
         }
 
@@ -840,25 +865,33 @@ namespace Zombar
 
         private void MakeHazardVisual(string label, Vector3 position, Color color)
         {
-            if (GameObject.Find(label) != null) return;
+            bool fire = label == "ПОЖАР";
+            if ((fire ? fireVisual : floodVisual) != null) return;
             GameObject hazard = new GameObject(label);
             hazard.transform.position = position;
-            GameObject flame = CreatePrimitive("Метка", PrimitiveType.Sphere, hazard.transform, Vector3.zero, new Vector3(0.38f, 0.38f, 0.38f), color);
-            flame.transform.localScale = new Vector3(0.38f, 0.38f, 0.38f);
+            if (fire) fireVisual = hazard; else floodVisual = hazard;
+            GameObject marker = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            marker.name = "Метка";
+            marker.transform.SetParent(hazard.transform, false);
+            marker.transform.localScale = Vector3.one * 0.38f;
+            var markerMaterial = CreateMaterial(color);
+            marker.GetComponent<Renderer>().sharedMaterial = markerMaterial;
             TextMesh text = CreateText(label + "!", hazard.transform, new Vector3(0f, 0.55f, 0f), 0.1f, 48, color);
             text.alignment = TextAlignment.Center;
             BarTarget target = hazard.AddComponent<BarTarget>();
-            target.action = label == "ПОЖАР" ? BarAction.ExtinguishFire : BarAction.PumpFlood;
+            target.action = fire ? BarAction.ExtinguishFire : BarAction.PumpFlood;
             target.displayLabel = label;
             SphereCollider collider = hazard.AddComponent<SphereCollider>();
             collider.radius = 0.6f;
             collider.isTrigger = true;
-            hazard.AddComponent<BarHazardVisual>().Initialize(label == "ПОЖАР");
+            hazard.AddComponent<BarHazardVisual>().Initialize(fire, markerMaterial);
         }
 
         private void DestroyHazard(string label)
         {
-            GameObject hazard = GameObject.Find(label);
+            bool fire = label == "ПОЖАР";
+            GameObject hazard = fire ? fireVisual : floodVisual;
+            if (fire) fireVisual = null; else floodVisual = null;
             if (hazard != null) Destroy(hazard);
         }
 
@@ -948,17 +981,6 @@ namespace Zombar
             layout.height = size.y * 0.75f;
             text.alignment = TextAlignment.Center;
             return target;
-        }
-
-        private GameObject CreatePrimitive(string name, PrimitiveType type, Transform parent, Vector3 localPosition, Vector3 localScale, Color color)
-        {
-            GameObject obj = GameObject.CreatePrimitive(type);
-            obj.name = name;
-            obj.transform.SetParent(parent, false);
-            obj.transform.localPosition = localPosition;
-            obj.transform.localScale = localScale;
-            obj.GetComponent<Renderer>().material = CreateMaterial(color);
-            return obj;
         }
 
         private TextMesh CreateText(string value, Transform parent, Vector3 localPosition, float scale, int fontSize, Color color)

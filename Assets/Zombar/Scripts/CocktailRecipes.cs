@@ -22,9 +22,23 @@ namespace Zombar
             return -1;
         }
         public static PropKind? Extra(int index) => index == 9 ? PropKind.Mushroom : index == 10 ? PropKind.FishBones : (PropKind?)null;
+
+        private static readonly string[] Formulas = BuildFormulas();
+
+        private static string[] BuildFormulas()
+        {
+            var formulas = new string[Portions.Length];
+            for (int i = 0; i < formulas.Length; i++) formulas[i] = BuildFormula(i);
+            return formulas;
+        }
+
         public static string Formula(int index)
         {
-            if (index < 0 || index >= Portions.Length) return "";
+            return index >= 0 && index < Formulas.Length ? Formulas[index] : "";
+        }
+
+        private static string BuildFormula(int index)
+        {
             var p = Portions[index];
             var parts = new System.Collections.Generic.List<string>(3);
             if (p.x > 0) parts.Add($"Кровь ×{p.x}");
