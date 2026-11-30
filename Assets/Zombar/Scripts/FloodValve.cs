@@ -97,7 +97,10 @@ namespace Zombar
             }
             else previousHand = null;
             if (game.FloodActive || wasFlooded)
-                label.text = game.FloodActive ? game.FloodInstruction : "ВЕНТИЛЬ";
+            {
+                string instruction = game.FloodActive ? game.FloodInstruction : "ВЕНТИЛЬ";
+                if (label.text != instruction) label.text = instruction;
+            }
             wasFlooded = game.FloodActive;
         }
     }

@@ -27,6 +27,27 @@ namespace Zombar
         public bool IsHeld => Holder != null;
         private Vector3 previousVelocity;
         private float shakeGate;
+        private Renderer drinkLiquid;
+        private Vector3? lastInteractionPosition;
+
+        public void SetDrinkRenderer(Renderer liquid)
+        {
+            drinkLiquid = liquid;
+            SetDrinkVisible(recipe >= 0);
+        }
+
+        public void SetDrinkVisible(bool visible)
+        {
+            if (drinkLiquid != null) drinkLiquid.enabled = visible;
+        }
+
+        public float SampleMovement()
+        {
+            Vector3 position = transform.position;
+            float distance = lastInteractionPosition.HasValue ? Vector3.Distance(lastInteractionPosition.Value, position) : 0f;
+            lastInteractionPosition = position;
+            return distance;
+        }
 
         private void Awake()
         {
@@ -42,7 +63,7 @@ namespace Zombar
         public bool Grab(BarHand hand)
         {
             if (IsHeld || Time.time < readyAt) return false;
-            if (kind == PropKind.Shaker && PhysicalBar.Instance.GetComponent<BarMixer>()?.Running == true) return false;
+            if (kind == PropKind.Shaker && PhysicalBar.Instance?.Mixer?.Running == true) return false;
             Holder = hand;
             Body.isKinematic = anchored;
             if (!anchored) Body.useGravity = false;
@@ -69,6 +90,8 @@ namespace Zombar
             readyAt = 0;
             blood = eyes = flesh = 0;
             extra = null; recipe = -1; mixed = 0; poured = false;
+            SetDrinkVisible(false);
+            lastInteractionPosition = null;
             previousVelocity = Vector3.zero; shakeGate = 0;
         }
         private void FixedUpdate()
@@ -76,7 +99,7 @@ namespace Zombar
             if (!IsHeld && kind == PropKind.Glass && recipe >= 0)
             {
                 var game = ZombieBarGame.Instance;
-                var guest = game && game.DeliveryActive ? PhysicalPatron.All.Find(p => !p.Dining && !p.Defeated && !p.Approaching && p.order == recipe) : null;
+                var guest = game && game.DeliveryActive ? PhysicalPatron.FindRecipient(recipe) : null;
                 Body.useGravity = !guest;
                 if (guest)
                 {

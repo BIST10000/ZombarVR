@@ -37,6 +37,11 @@ namespace ZombarEditor
                 shaker.Release(Vector3.zero);
                 Check(bar.TransferDrink(shaker,glass) && glass.recipe==0 && shaker.recipe==-1,"drink transfers once to glass");
                 Check(!bar.TransferDrink(shaker,glass),"empty shaker cannot duplicate drinks");
+                var liquid = glass.GetComponentsInChildren<Renderer>().Single(renderer => renderer.name.EndsWith("Liquid", StringComparison.Ordinal));
+                Check(liquid.enabled, "a full glass shows liquid");
+                glass.transform.position = glass.home + Vector3.down * 8f;
+                typeof(BarProp).GetMethod("Update", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(glass, null);
+                Check(glass.recipe == -1 && !liquid.enabled, "a glass reset by falling becomes visibly empty");
                 shaker.eyes=2;shaker.blood=0;shaker.flesh=0;
                 Check(!bar.FinishMix(shaker),"invalid recipe rejected");
                 shaker.ResetHome();
@@ -50,6 +55,19 @@ namespace ZombarEditor
                     for (int n=0; n<portions.z; n++) Check(bar.AddIngredient(shaker,PropKind.Flesh), "flesh portion");
                     if (CocktailRecipes.Extra(index) is PropKind extra) Check(bar.AddIngredient(shaker,extra),"special ingredient");
                     var motor = bar.GetComponent<BarMixer>();
+                    if (index == 0)
+                    {
+                        var handsField = typeof(BarMixer).GetField("hands", BindingFlags.Instance | BindingFlags.NonPublic);
+                        var originalHands = handsField.GetValue(motor);
+                        handObject.transform.position = BarMixer.ButtonPosition;
+                        try
+                        {
+                            handsField.SetValue(motor, new[] { hand });
+                            typeof(BarMixer).GetMethod("LateUpdate", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(motor, null);
+                            Check(!motor.Running, "an inactive hand cannot press the mixer button");
+                        }
+                        finally { handsField.SetValue(motor, originalHands); }
+                    }
                     Check(motor.Press(), "mixer starts for recipe " + index);
                     typeof(BarMixer).GetField("finishesAt",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(motor,Time.time - .01f);
                     typeof(BarMixer).GetMethod("Update",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(motor,null);

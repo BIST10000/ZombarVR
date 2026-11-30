@@ -10,9 +10,9 @@ namespace Zombar
         private TextMesh display;
         private GameObject eyeVisual, fleshVisual, liquid;
         private int lastCount;
-        private string added;
         private float addedUntil;
         private BarHand[] hands;
+        private (bool running, bool ready, int blood, int eyes, int flesh, PropKind? extra, bool recentlyAdded)? displayed;
         public bool Running => finishesAt > 0;
 
         private void Start()
@@ -60,29 +60,43 @@ namespace Zombar
             return true;
         }
 
+        private void LateUpdate()
+        {
+            bool contact = false;
+            foreach (var hand in hands)
+            {
+                if (hand != null && hand.CanInteract && hand.Held == null &&
+                    (hand.transform.position - ButtonPosition).sqrMagnitude < .075f * .075f)
+                {
+                    contact = true;
+                    break;
+                }
+            }
+            if (contact && !pressed) Press();
+            pressed = contact;
+        }
+
         private void Update()
         {
             var cup = PhysicalBar.Instance.shaker;
-            bool contact = false;
-            foreach (var hand in hands)
-                if (hand.Held == null && Vector3.Distance(hand.transform.position,ButtonPosition) < .075f)
-                    contact = true;
-            if (contact && !pressed) Press();
-            pressed = contact;
             if (Running && (Time.time >= finishesAt || ZombieBarGame.Instance.GameOver || cup.PortionCount == 0))
             {
                 finishesAt = 0;
                 cup.Body.isKinematic = false;
                 if (!ZombieBarGame.Instance.GameOver && cup.PortionCount > 0) PhysicalBar.Instance.FinishMix(cup);
             }
-            display.text = Running ? "СМЕШИВАЕТСЯ…" : cup.recipe >= 0 ? "ГОТОВО · ПОДНЕСИТЕ БОКАЛ" :
-                $"Кровь {cup.blood} · глаз {cup.eyes} · плоть {cup.flesh}\nКнопка справа — смешать";
-            if (!Running && cup.recipe < 0 && cup.extra.HasValue) display.text += cup.extra == PropKind.Mushroom ? " · гриб" : " · рыбьи кости";
             int count = cup.PortionCount;
-            if (count > lastCount) { added = "ИНГРЕДИЕНТ ДОБАВЛЕН"; addedUntil = Time.time + 1.5f; }
+            if (count > lastCount) addedUntil = Time.time + 1.5f;
             lastCount = count;
-            if (count == 0) { addedUntil = 0; display.text = ""; }
-            if (Time.time < addedUntil) display.text = added + "\n" + display.text;
+            if (count == 0) addedUntil = 0;
+            var current = (Running, cup.recipe >= 0, cup.blood, cup.eyes, cup.flesh, cup.extra, Time.time < addedUntil);
+            if (displayed == current) return;
+            displayed = current;
+
+            string text = Running ? "СМЕШИВАЕТСЯ…" : cup.recipe >= 0 ? "ГОТОВО · ПОДНЕСИТЕ БОКАЛ" :
+                $"Кровь {cup.blood} · глаз {cup.eyes} · плоть {cup.flesh}\nКнопка справа — смешать";
+            if (!Running && cup.recipe < 0 && cup.extra.HasValue) text += cup.extra == PropKind.Mushroom ? " · гриб" : " · рыбьи кости";
+            display.text = count == 0 ? "" : Time.time < addedUntil ? "ИНГРЕДИЕНТ ДОБАВЛЕН\n" + text : text;
             eyeVisual.SetActive(cup.eyes > 0 && cup.recipe < 0);
             fleshVisual.SetActive(cup.flesh > 0 && cup.recipe < 0);
             liquid.SetActive(cup.blood > 0 || cup.recipe >= 0);

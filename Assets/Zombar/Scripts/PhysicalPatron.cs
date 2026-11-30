@@ -6,6 +6,15 @@ namespace Zombar
     public sealed class PhysicalPatron : MonoBehaviour
     {
         public static readonly List<PhysicalPatron> All = new List<PhysicalPatron>();
+
+        internal static PhysicalPatron FindRecipient(int order)
+        {
+            if (order < 0) return null;
+            foreach (var patron in All)
+                if (patron != null && !patron.Dining && !patron.Defeated && !patron.Approaching && patron.order == order)
+                    return patron;
+            return null;
+        }
         public string id;
         public bool giant;
         public int order;
