@@ -33,8 +33,16 @@ namespace Zombar
         public static readonly string[] Recipes = CocktailRecipes.Names;
 
         private void Awake() { Instance = this; }
+        private DonorParts donorParts;
         private void Start()
         {
+            var arm = BarProp.All.Find(p => p.kind == PropKind.HelperArm);
+            var eye = BarProp.All.Find(p => p.kind == PropKind.HelperEye);
+            if (helper && arm && eye)
+            {
+                donorParts = gameObject.AddComponent<DonorParts>();
+                donorParts.Bind(helper, arm, eye);
+            }
             var camera = Camera.main;
             if (camera != null)
             {
@@ -113,15 +121,16 @@ namespace Zombar
             return prop;
         }
 
-        public void SpawnIngredient(PropKind kind, Vector3 position)
+        public BarProp SpawnIngredient(PropKind kind, Vector3 position)
         {
             var prop = MakeProp(kind, position);
             prop.label = kind == PropKind.Eye ? "Глаз — бросьте в шейкер" : "Плоть — бросьте в шейкер";
+            return prop;
         }
 
         private void RefillTray()
         {
-            if (Game == null) return;
+            if (Game == null || Game.MenuOpen) return;
             if (!BarProp.All.Exists(p => p.kind == PropKind.Mushroom)) MakeProp(PropKind.Mushroom,new Vector3(-.4f,1.28f,-.50f));
             if (!BarProp.All.Exists(p => p.kind == PropKind.FishBones)) MakeProp(PropKind.FishBones,new Vector3(-.4f,1.28f,-.66f));
             int eyes = 0, flesh = 0;
@@ -166,7 +175,7 @@ namespace Zombar
 
         private void Update()
         {
-            if (Game == null) return;
+            if (Game == null || Game.MenuOpen) return;
             stream.enabled = false;
             if (Time.time >= refillAt && !Game.GameOver) { refillAt = Time.time + 3; RefillTray(); }
             frameProps.Clear(); frameProps.AddRange(BarProp.All);
@@ -245,7 +254,7 @@ namespace Zombar
             patronBuffer.AddRange(PhysicalPatron.All);
             foreach (var patron in patronBuffer)
             {
-                if (patron == null || patron.Dining || patron.Defeated || patron.Approaching ||
+                if (patron == null || patron.Chasing || patron.Dining || patron.Defeated || patron.Approaching ||
                     (Game.DeliveryActive && patron.order != glass.recipe) ||
                     Vector3.Distance(glass.transform.position, patron.ReceivePosition) > 0.23f) continue;
                 Game.PhysicalServe(patron.id, glass.recipe, glass.quality);
@@ -367,8 +376,11 @@ namespace Zombar
         private void TearHelper(BarProp prop)
         {
             bool eye = prop.kind == PropKind.HelperEye;
-            SpawnIngredient(eye ? PropKind.Eye : PropKind.Flesh, prop.transform.position);
+            var hand = prop.Holder;
+            var item = SpawnIngredient(eye ? PropKind.Eye : PropKind.Flesh, prop.transform.position);
+            if (!eye && donorParts) donorParts.DetachArm(item);
             prop.Release(Vector3.zero); prop.transform.position = prop.home;
+            hand.TakeDonorPart(item);
             prop.readyAt = Time.time + (eye ? 12 : 16);
             if (prop.attachedLimb != null) prop.attachedLimb.localScale = Vector3.zero;
             StartCoroutine(Regrow(prop));
@@ -382,6 +394,7 @@ namespace Zombar
             if (prop != null)
             {
                 foreach (var r in renderers) r.enabled = true;
+                if (prop.kind == PropKind.HelperArm && donorParts) donorParts.RestoreArm();
                 if (prop.attachedLimb != null) prop.attachedLimb.localScale = Vector3.one;
             }
         }
@@ -394,6 +407,7 @@ namespace Zombar
             foreach (var prop in BarProp.All.ToArray())
             {
                 if (prop.kind == PropKind.Eye || prop.kind == PropKind.Flesh || prop.kind == PropKind.Mushroom || prop.kind == PropKind.FishBones) { Destroy(prop.gameObject); continue; }
+                if (prop.kind == PropKind.HelperArm && donorParts) donorParts.RestoreArm();
                 if (prop.attachedLimb != null) prop.attachedLimb.localScale = Vector3.one;
                 foreach (var renderer in prop.GetComponentsInChildren<Renderer>()) renderer.enabled = true;
                 prop.ResetHome();

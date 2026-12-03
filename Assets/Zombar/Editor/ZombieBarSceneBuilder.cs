@@ -216,11 +216,11 @@ namespace ZombarEditor
         private static void BuildRecipeStations()
         {
             Material tray = MaterialFor(new Color(0.19f, 0.24f, 0.28f));
-            string[] names = { "Кровавый флип", "Гнилой сауэр", "Глазной хайбол" };
+            var names = CocktailRecipes.Names;
             string[] parts = { "КРОВЬ + ГЛАЗ", "ПЛОТЬ + КРОВЬ", "ПЛОТЬ + ГЛАЗ" };
             BarAction[] actions = { BarAction.BrewBloodFlip, BarAction.BrewRotSour, BarAction.BrewEyeHighball };
             Color[] colors = { new Color(0.64f, 0.12f, 0.25f), new Color(0.41f, 0.34f, 0.14f), new Color(0.22f, 0.47f, 0.43f) };
-            for (int i = 0; i < names.Length; i++)
+            for (int i = 0; i < actions.Length; i++)
             {
                 float x = -1.65f + i * 1.65f;
                 Cube("Поднос · " + names[i], new Vector3(x, 1.25f, 0.1f), new Vector3(1.25f, 0.08f, 0.57f), tray);
@@ -325,11 +325,12 @@ namespace ZombarEditor
         {
             List<EditorBuildSettingsScene> scenes = new List<EditorBuildSettingsScene>();
             string guid = AssetDatabase.AssetPathToGUID(path);
+            scenes.Add(new EditorBuildSettingsScene("Assets/Scenes/MainMenu.unity", true));
             scenes.Add(new EditorBuildSettingsScene(path, true));
             EditorBuildSettingsScene[] existing = EditorBuildSettings.scenes;
             for (int i = 0; i < existing.Length; i++)
             {
-                if (existing[i].guid.ToString() == guid || existing[i].path == path) continue;
+                if (existing[i].guid.ToString() == guid || existing[i].path == path || existing[i].path == "Assets/Scenes/MainMenu.unity") continue;
                 scenes.Add(existing[i]);
             }
             EditorBuildSettings.scenes = scenes.ToArray();

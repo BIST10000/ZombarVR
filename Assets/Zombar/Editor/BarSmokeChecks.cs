@@ -20,6 +20,7 @@ namespace ZombarEditor
         {
             var game = ZombieBarGame.Instance;
             if (!Application.isPlaying || game == null) throw new Exception("Open ZombieBar and enter Play first.");
+            if (game.MenuOpen) game.BeginShift();
             var passed = new List<string>();
             try
             {
@@ -67,7 +68,7 @@ namespace ZombarEditor
                 game.RestartRound();
                 var patrons = (IList)Read(game, "patrons");
                 var first = patrons[0];
-                string[] recipes = { "Кровавый флип", "Гнилой сауэр", "Глазной хайбол" };
+                string[] recipes = CocktailRecipes.Names;
                 Call(game, "Brew", Array.IndexOf(recipes, (string)Read(first, "recipe")));
                 Check(!string.IsNullOrEmpty((string)Read(game, "readyDrink")), "drink prepared");
                 Call(game, "ServePatron", (string)Read(first, "id"));
@@ -76,7 +77,7 @@ namespace ZombarEditor
 
                 game.RestartRound();
                 first = patrons[0];
-                string wrong = recipes[(Array.IndexOf(recipes, (string)Read(first, "recipe")) + 1) % 3];
+                string wrong = recipes[(Array.IndexOf(recipes, (string)Read(first, "recipe")) + 1) % recipes.Length];
                 Set(game, "readyDrink", wrong);
                 float patience = (float)Read(first, "patience");
                 Call(game, "ServePatron", (string)Read(first, "id"));
@@ -102,9 +103,9 @@ namespace ZombarEditor
 
                 first = patrons[0];
                 string id = (string)Read(first, "id");
-                Call(game, "PunchPatron", id);
+                Call(game, "PunchPatron", id, 1);
                 Set(game, "punchReady", 0f);
-                Call(game, "PunchPatron", id);
+                Call(game, "PunchPatron", id, 1);
                 Check((bool)Read(first, "corpse"), "defeated zombie");
                 int count = patrons.Count;
                 Call(game, "HarvestCorpse", id);
@@ -114,7 +115,7 @@ namespace ZombarEditor
                 Call(game, "SpawnPatron", true);
                 var giant = patrons[patrons.Count - 1];
                 Set(game, "punchReady", 0f);
-                Call(game, "PunchPatron", (string)Read(giant, "id"));
+                Call(game, "PunchPatron", (string)Read(giant, "id"), 1);
                 Check(!(bool)Read(giant, "corpse") && (int)Read(game, "playerHealth") == 2, "giant cannot be defeated");
                 int titanHealth = (int)Read(giant, "health");
                 Set(game, "playerHealth", 100);
@@ -142,6 +143,9 @@ namespace ZombarEditor
                 Check(!(bool)Read(game, "fireActive") && (int)Read(game, "blood") == 1, "blood extinguishes fire");
                 Set(game, "floodActive", true);
                 var waitingGuest = patrons[0];
+                var guestBody = ((GameObject)Read(waitingGuest, "root")).GetComponent<PhysicalPatron>();
+                guestBody.transform.position = (Vector3)Read(guestBody, "destination");
+                Call(guestBody, "Update");
                 float beforeFlood = (float)Read(waitingGuest,"patience");
                 
                 Call(game,"TickPatrons",1f);
@@ -170,8 +174,8 @@ namespace ZombarEditor
                 var visit = Read(game,"trader");
                 Check(visit != null && Mathf.Abs((float)Read(visit,"leavesAt")-Time.time-180f)<.1f,"timed three-minute merchant visit");
                 var merchant=(GameObject)Read(visit,"root");
-                var idle = merchant.GetComponentInChildren<Animation>();
-                Check(idle && idle.clip && merchant.GetComponentsInChildren<MeshFilter>().Length >= 6,
+                var idle = merchant.GetComponentInChildren<Animator>();
+                Check(idle && idle.isHuman && merchant.GetComponentsInChildren<SkinnedMeshRenderer>().Length > 0,
                     "animated merchant model with articulated limbs");
                 BarBatchValidation.CaptureMerchant(merchant.transform);
                 var card=BarProp.All.Find(p=>p.offer==BarAction.BouncerService && p.kind==PropKind.Offer);
@@ -185,6 +189,9 @@ namespace ZombarEditor
                 Call(game,"Update");
                 Check(Read(game,"trader")==null && game.DeliveryActive,"merchant leaves while bought service continues");
                 var courierGlass = BarProp.All.Find(p=>p.kind==PropKind.Glass);
+                guestBody = ((GameObject)Read(patrons[0], "root")).GetComponent<PhysicalPatron>();
+                guestBody.transform.position = (Vector3)Read(guestBody, "destination");
+                Call(guestBody, "Update");
                 courierGlass.recipe = game.CurrentOrder;
                 Call(courierGlass,"FixedUpdate");
                 Check(!courierGlass.Body.useGravity && courierGlass.Body.linearVelocity.magnitude > .1f,
@@ -196,10 +203,32 @@ namespace ZombarEditor
                 Call(game,"TickPatrons",.1f);
                 Check((int)Read(game,"bouncerCharges")==1,"bouncer prevents an incident");
                 passed.Add("Perk, equipment and merchant service economy");
+                game.RestartRound();
+                first = patrons[0];
+                var rowdy = ((GameObject)Read(first,"root")).GetComponent<PhysicalPatron>();
+                rowdy.transform.position = (Vector3)Read(rowdy,"destination");
+                Call(rowdy,"Update");
+                Set(first,"patience",0f);
+                Call(game,"TickPatrons",.1f);
+                Check(game.FireActive != game.FloodActive, "rowdy guest causes one incident");
+                rowdy.transform.position = Camera.main.transform.position;
+                Set(first,"attackIn",0f);
+                Call(game,"TickPatrons",.1f);
+                Call(game,"TickPatrons",20f);
+                Check((int)Read(game,"playerHealth")==2 && rowdy.Dining && !patrons.Contains(first),
+                    "rowdy guest hits once and leaves the queue");
+                game.RestartRound();
+                passed.Add("Overdue guest causes one incident, injures the player once and flees");
+
 
                 Call(game, "DamagePlayer", "test"); Call(game, "DamagePlayer", "test"); Call(game, "DamagePlayer", "test");
-                Check(game.GameOver, "three hits end shift");
-                game.RestartRound();
+                Check(game.GameOver && game.MenuOpen, "three hits open death menu");
+                Check(game.MenuOpen && Time.timeScale == 0, "main menu pauses shift");
+                game.BeginShift();
+                Check((int)Read(game, "playerHealth") == 3 && !game.MenuOpen, "new shift restores health and HUD");
+                var axeTarget = patrons[0];
+                game.PhysicalPunch((string)Read(axeTarget, "id"), true);
+                Check((bool)Read(axeTarget, "corpse"), "axe defeats ordinary guest in one hit");
                 Check(!game.GameOver && patrons.Count == 2, "new shift playable");
                 passed.Add("Game over and restart");
                 var music = GameObject.Find("Музыка бара").GetComponent<AudioSource>();

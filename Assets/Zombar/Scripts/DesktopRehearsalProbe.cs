@@ -17,10 +17,15 @@ namespace Zombar
             if(Array.IndexOf(Environment.GetCommandLineArgs(),"-rehearsal-smoke")<0)return;
             Application.logMessageReceived+=(message,trace,type)=> { if(type==LogType.Exception||type==LogType.Assert)exceptions++; };
             Application.runInBackground=true;
-            new GameObject("Desktop build validation").AddComponent<DesktopRehearsalProbe>();
+            var probe = new GameObject("Desktop build validation");
+            DontDestroyOnLoad(probe);
+            probe.AddComponent<DesktopRehearsalProbe>();
         }
         IEnumerator Start()
         {
+            yield return null;
+            if (!ZombieBarGame.Instance) UnityEngine.SceneManagement.SceneManager.LoadScene("ZombieBar");
+            yield return null;
             int start=Time.frameCount;
             for(int i=0;i<60;i++)yield return null;
             var stream=GameObject.Find("Струя крови")?.GetComponent<LineRenderer>();

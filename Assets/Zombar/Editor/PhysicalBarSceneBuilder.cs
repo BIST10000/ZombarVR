@@ -47,7 +47,7 @@ namespace ZombarEditor
             AddProp(bar, PropKind.BloodBottle, new Vector3(-0.95f, 1.23f, -0.5f), "КРОВЬ · поднесите флягу к кольцу чаши");
             bar.shaker = AddProp(bar, PropKind.Shaker, new Vector3(-0.1f, 1.23f, -0.42f), "ШЕЙКЕР · ингредиенты + 5 встряхиваний");
             AddProp(bar, PropKind.Glass, new Vector3(0.35f, 1.23f, -0.45f), "СТАКАН · наполните и передайте клиенту");
-            AddProp(bar, PropKind.Cleaver, new Vector3(0.7f, 1.24f, -0.5f), "ТЕСАК · разделать поверженного зомби");
+            AddProp(bar, PropKind.Cleaver, new Vector3(0.7f, 1.24f, -0.5f), "ТОПОРИК · возьмите за рукоять и ударьте взмахом");
             AddProp(bar, PropKind.Rag, new Vector3(1f, 1.23f, -0.5f), "ТРЯПКА · протрите стойку");
             AddProp(bar, PropKind.Syringe, new Vector3(-1.2f, 1.23f, -0.5f), "ШПРИЦ · приложите к груди · 2 крови");
             AddProp(bar, PropKind.Bell, new Vector3(0.05f, 1.23f, -0.7f), "КОЛОКОЛ · встряхнуть после поражения");
@@ -61,7 +61,7 @@ namespace ZombarEditor
             AddRecipeCard(workbench.transform);
             ApplyAtmosphere(workbench.transform);
             EditorSceneManager.SaveScene(scene);
-            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(scene.path, true) };
+            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene("Assets/Scenes/MainMenu.unity", true), new EditorBuildSettingsScene(scene.path, true) };
             AssetDatabase.SaveAssets();
             File.WriteAllText("Builds/Validation/physical-scene.txt", "Physical bar built. No BarTarget buttons remain.\n" +
                 "Characters: Adobe Mixamo; environment: imported CC0 models.\nProps: " + UnityEngine.Object.FindObjectsByType<BarProp>().Length);
@@ -135,7 +135,7 @@ namespace ZombarEditor
         private static void AddRecipeCard(Transform parent)
         {
             Cube("Меню на доске",parent,new Vector3(-1.25f,1.6f,.05f),new Vector3(.48f,.42f,.025f),Material("Paper",new Color(.15f,.14f,.1f)));
-            Label("РЕЦЕПТЫ\nКровь + глаз = Флип\nКровь + плоть = Сауэр\nГлаз + плоть = Хайбол\n5 встряхиваний → перелить",parent,new Vector3(-1.25f,1.6f,.025f),.43f,.34f);
+            Label("МЕНЮ\n" + string.Join("\n", CocktailRecipes.Names.Select((name,i) => name + " — " + CocktailRecipes.Formula(i))),parent,new Vector3(-1.25f,1.6f,.025f),.43f,.34f);
         }
         private static void ApplyAtmosphere(Transform parent)
         {

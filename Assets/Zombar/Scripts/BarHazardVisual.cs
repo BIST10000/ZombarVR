@@ -11,6 +11,9 @@ namespace Zombar
         private bool isFire;
         private Light glow;
         private float seed;
+        private Texture2D ripples;
+        private Mesh puddle;
+        private Material waterMaterial;
 
         public void Initialize(bool fire, Material markerMaterial)
         {
@@ -48,14 +51,44 @@ namespace Zombar
 
         private void BuildFlood()
         {
-            GameObject water = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            water.name = "Вода";
+            var water = new GameObject("Лужа", typeof(MeshFilter), typeof(MeshRenderer));
             water.transform.SetParent(transform, false);
-            water.transform.localPosition = new Vector3(0f, 0.015f, 0f);
-            water.transform.localScale = new Vector3(5.4f, 0.06f, 4.2f);
-            RemoveCollider(water);
-            water.GetComponent<Renderer>().sharedMaterial = CreateMaterial(new Color(0.035f, 0.28f, 0.38f, 0.62f), false, true);
-            animated.Add(water.transform);
+            water.transform.localPosition = Vector3.down * .104f;
+            const int edges = 96;
+            var vertices = new Vector3[edges+1];
+            var uv = new Vector2[edges+1];
+            var triangles = new int[edges*3];
+            for (int i = 0; i < edges; i++)
+            {
+                float angle = 2 * Mathf.PI * i / edges;
+                float r = 1 + .09f * Mathf.Sin(3*angle) + .065f * Mathf.Cos(7*angle);
+                vertices[i+1] = new Vector3(2.7f*r*Mathf.Cos(angle),0,2.1f*r*Mathf.Sin(angle));
+                uv[i+1] = new Vector2(vertices[i+1].x, vertices[i+1].z) * .8f;
+                triangles[i*3+1] = 1+(i+1)%edges;
+                triangles[i*3+2] = i+1;
+            }
+            puddle = new Mesh { vertices = vertices, uv = uv, triangles = triangles };
+            puddle.RecalculateNormals();
+            water.GetComponent<MeshFilter>().sharedMesh = puddle;
+            waterMaterial = CreateMaterial(new Color(.54f,.73f,.76f,.64f),false,true);
+            waterMaterial.SetFloat("_SrcBlend",(float)BlendMode.SrcAlpha);
+            waterMaterial.SetFloat("_DstBlend",(float)BlendMode.OneMinusSrcAlpha);
+            waterMaterial.SetFloat("_Smoothness",.94f);
+            const int size = 128;
+            ripples = new Texture2D(size,size,TextureFormat.RGBA32,true);
+            var pixels = new Color32[size*size];
+            for (int y=0;y<size;y++)
+                for (int x=0;x<size;x++)
+                {
+                    float u=x*2*Mathf.PI/size, v=y*2*Mathf.PI/size;
+                    float wave=Mathf.Sin(3*u+5*v+2*Mathf.Sin(2*u-v)) + .5f*Mathf.Cos(5*u-4*v);
+                    float crest=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.45f,1.45f,wave));
+                    pixels[y*size+x]=Color.Lerp(new Color(.22f,.31f,.32f),new Color(.78f,.90f,.88f),crest);
+                }
+            ripples.SetPixels32(pixels);
+            ripples.Apply(true,true);
+            waterMaterial.SetTexture("_BaseMap",ripples);
+            water.GetComponent<MeshRenderer>().sharedMaterial = waterMaterial;
             var splashMaterial = CreateMaterial(new Color(0.25f, 0.75f, 0.88f, 0.7f), true, true);
             for (int i = 0; i < 7; i++)
             {
@@ -97,6 +130,7 @@ namespace Zombar
         private void Update()
         {
             float t = Time.time + seed;
+            if (waterMaterial) waterMaterial.SetTextureOffset("_BaseMap", new Vector2(t*.026f,t*.013f));
             for (int i = 0; i < animated.Count; i++)
             {
                 if (isFire)
@@ -105,12 +139,6 @@ namespace Zombar
                     scale.y = 0.65f + Mathf.Abs(Mathf.Sin(t * 5f + i * 1.7f)) * 0.65f;
                     animated[i].localScale = scale;
                     animated[i].localRotation = Quaternion.Euler(0f, 0f, Mathf.Sin(t * 3f + i) * 12f);
-                }
-                else if (i == 0)
-                {
-                    Vector3 position = animated[i].localPosition;
-                    position.y = 0.04f + Mathf.Sin(t * 1.4f) * 0.018f;
-                    animated[i].localPosition = position;
                 }
                 else
                 {
@@ -153,6 +181,8 @@ namespace Zombar
 
         private void OnDestroy()
         {
+            if (ripples) Destroy(ripples);
+            if (puddle) Destroy(puddle);
             foreach (var material in materials) Destroy(material);
         }
     }

@@ -31,6 +31,7 @@ namespace Zombar
 
         private void Update()
         {
+            if (ZombieBarGame.Instance?.MenuOpen == true) { trackedLastFrame = false; return; }
             bool grip = false;
             bool tracked = false;
             bool disabled = ZombieBarGame.Instance != null && !ZombieBarGame.Instance.GameOver &&
@@ -69,11 +70,13 @@ namespace Zombar
             trackedLastFrame = true;
             if (grip && !gripWasDown) TryGrab();
             if (!grip && gripWasDown && Held != null) Held.Release(Velocity);
-            if (grip && Held == null && Velocity.magnitude >= 1.1f && Time.time >= strikeAt)
+            bool axe = Held != null && Held.kind == PropKind.Cleaver;
+            Vector3 reach = axe ? transform.up * .25f : Vector3.zero;
+            if (grip && (Held == null || axe) && Velocity.magnitude >= 1.1f && Time.time >= strikeAt)
             {
                 foreach (var patron in PhysicalPatron.All)
-                    if (patron != null && !patron.Defeated && patron.IntersectsStrike(from, transform.position))
-                    { patron.Punch(); strikeAt = Time.time + 0.45f; Pulse(0.7f); break; }
+                    if (patron != null && !patron.Defeated && (!axe || !patron.giant) && !patron.Dining && patron.IntersectsStrike(from + reach, transform.position + reach))
+                    { ZombieBarGame.Instance.PhysicalPunch(patron.id, axe); strikeAt = Time.time + 0.45f; Pulse(0.7f); break; }
             }
             gripWasDown = grip;
         }
@@ -96,6 +99,11 @@ namespace Zombar
             Pulse(0.2f);
             return true;
         }
+        internal void TakeDonorPart(BarProp part)
+        {
+            if (!Held && part.Grab(this)) Held = part;
+        }
+
         public void Forget(BarProp prop) { if (Held == prop) Held = null; }
         public void Pulse(float strength)
         {

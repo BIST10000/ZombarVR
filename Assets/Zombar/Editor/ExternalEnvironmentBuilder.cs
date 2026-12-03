@@ -238,7 +238,7 @@ namespace ZombarEditor
                     // Lay the broad face on the counter. The model stands upright in the hand.
                     prop.transform.rotation=Quaternion.Euler(0,18,90);
                     prop.transform.position=new Vector3(.79f,1.212f+box.size.x*.5f,-.54f);
-                    prop.label="ТОПОРИК · разделать поверженного зомби";
+                    prop.label="ТОПОРИК · возьмите за рукоять и ударьте взмахом";
                 }
                 prop.home=prop.transform.position;
                 prop.homeRotation=prop.transform.rotation;

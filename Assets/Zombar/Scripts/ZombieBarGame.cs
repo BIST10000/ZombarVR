@@ -34,6 +34,7 @@ namespace Zombar
         public static ZombieBarGame Instance { get; private set; }
         public bool RightArmDisabled { get { return rightArmDisabled; } }
         public bool LeftArmDisabled { get { return leftArmDisabled; } }
+        public bool MenuOpen { get; private set; } = true;
         public bool GameOver => gameOver;
         public BarHud Hud { get; private set; }
         public int PhysicalQuality => Mathf.Clamp(55 + qualityLevel * 12, 0, 100);
@@ -62,7 +63,7 @@ namespace Zombar
             }
         }
 
-        public void PhysicalPunch(string id) { if (!gameOver) PunchPatron(id); }
+        public void PhysicalPunch(string id, bool axe = false) { if (!gameOver && !MenuOpen) PunchPatron(id, axe ? 2 : 1); }
         public void PhysicalHarvest(string id) { if (!gameOver) HarvestCorpse(id); }
         public bool FloodActive => floodActive;
         public float ValveAngle { get; private set; }
@@ -218,15 +219,36 @@ namespace Zombar
                 foreach (Transform part in helper.transform)
                     if (part.name.Contains("глаз") || part.name.Contains("Глаз")) { helperEye = part; break; }
             }
-            Notify("Возьмите ингредиенты рукой, смешайте в шейкере и передайте стакан клиенту.");
-            SpawnPatron(false);
-            SpawnPatron(true);
-            RefreshHud();
-            if (Hud != null) Hud.Notify("Новая смена. Приготовьте коктейль по заказу клиента.");
+            BeginShift();
+        }
+
+        public void SetMenu(bool main)
+        {
+            if (main) { UnityEngine.SceneManagement.SceneManager.LoadScene("MainMenu"); return; }
+            MenuOpen = true;
+            Time.timeScale = 0;
+            Hud.ShowMenu(playerCamera, main);
+        }
+
+        public void BeginShift()
+        {
+            MenuOpen = false;
+            Time.timeScale = 1;
+            Hud.HideMenu();
+            FindAnyObjectByType<BarPlayerInput>()?.PlaceAtBar();
+            bool retry = patrons.Count > 0;
+            RestartRound();
+            if (retry) PhysicalBar.Instance?.ResetProps();
+        }
+
+        private void OnDisable()
+        {
+            if (MenuOpen) Time.timeScale = 1;
         }
 
         private void Update()
         {
+            if (MenuOpen) return;
             if (helperArm != null) helperArm.gameObject.SetActive(Time.time >= helperArmReady);
             if (helperEye != null) helperEye.gameObject.SetActive(Time.time >= helperEyeReady);
             float dt = Time.deltaTime;
@@ -383,20 +405,21 @@ namespace Zombar
                             Notify("Вышибала проводил гостя. Обе стороны сохранили зубы.");
                             continue;
                         }
+                        if (!patron.giant && floodActive && fireActive) continue;
                         patron.angry = true;
                         patron.attackIn = patron.giant ? 3f : 6f;
                         SetPatronLook(patron, true);
                         if (!patron.giant)
                         {
                             money = Mathf.Max(0,money-3);
-                            if (!floodActive) StartFlood();
+                            if (floodActive || (!fireActive && Random.value < .5f)) StartFire(); else StartFlood();
                             var frightened = patrons.Find(other => other != patron && !other.angry && !other.corpse && !other.giant);
                             if (frightened != null)
                             {
                                 if (patrons.IndexOf(frightened) < i) i--;
                                 SendAway(frightened);
                             }
-                            Notify("Дебошир полез в кассу и сорвал кран. У водопровода последний рабочий день.");
+                            Notify("Дебошир забрал 3 жетона и устроил аварию. Берегитесь!");
                         }
                         else Notify("ТИТАН ВЗБЕСИЛСЯ! Его нельзя победить.");
                     }
@@ -409,12 +432,8 @@ namespace Zombar
                         if (patron.giant) TitanStrike(); else DamagePlayer("Дебошир ударил бармена");
                         if (!patron.giant)
                         {
-                            barDamage++;
-                            if (barDamage >= 2)
-                            {
-                                barDamage = 0;
-                                money = Mathf.Max(0, money - 3);
-                            }
+                            SendAway(patron);
+                            continue;
                         }
                         patron.attackIn = patron.giant ? 3.5f : 7.5f;
                     }
@@ -423,7 +442,7 @@ namespace Zombar
             }
         }
 
-        private void PunchPatron(string id)
+        private void PunchPatron(string id, int damage = 1)
         {
             if (Time.time < punchReady) return;
             punchReady = Time.time + 0.4f;
@@ -444,7 +463,7 @@ namespace Zombar
                 patron.angry = true;
                 patron.attackIn = 6f;
             }
-            patron.health -= 1 + strengthLevel;
+            patron.health -= damage + strengthLevel;
             BarAudio.Play("hit");
             SetPatronLook(patron, true);
             if (patron.health <= 0)
@@ -493,7 +512,7 @@ namespace Zombar
             GameObject body = CreatePatronModel(id, position, giant);
             var visitor = body.GetComponent<PhysicalPatron>();
             visitor.order = recipe;
-            visitor.Enter(position, patrons.Count > 0 || servedCount > 0);
+            visitor.Enter(position, true);
             Patron patron = new Patron
             {
                 id = id,
@@ -666,7 +685,8 @@ namespace Zombar
             if (playerHealth <= 0)
             {
                 gameOver = true;
-                Notify("Бар закрыт после трёх тяжёлых ударов. Возьмите и встряхните колокольчик для новой смены.");
+                RefreshHud();
+                SetMenu(false);
             }
         }
 
@@ -821,11 +841,11 @@ namespace Zombar
         private void SpawnTrader()
         {
             trader = new Trader { leavesAt = Time.time + 180f };
-            trader.root = Instantiate(Resources.Load<GameObject>("PhysicalBar/ZombieMerchant"),
+            trader.root = Instantiate(Resources.Load<GameObject>("PhysicalBar/PatronMale"),
                 new Vector3(1.91f,0,.82f),Quaternion.identity);
             trader.root.name = "Зомби-торговец";
-            trader.root.transform.GetChild(0).Rotate(0,180,0,Space.World);
-            TextMesh sign = CreateText("СТРАНСТВУЮЩИЙ ТОРГОВЕЦ", trader.root.transform,
+
+            TextMesh sign = CreateText("СТРАНСТВУЮЩИЙ ТОРГОВЕЦ\nКарточку на кассу → затем жетон", trader.root.transform,
                 new Vector3(0f, 2.02f, 0f), 0.075f, 36, new Color(1f, 0.82f, 0.46f));
             sign.alignment = TextAlignment.Center;
             sign.GetComponent<BarLabelLayout>().width = 1.05f;
@@ -836,10 +856,10 @@ namespace Zombar
                 card.transform.SetParent(trader.root.transform,true);
                 card.offer=service;
                 card.label=OfferDescription(service);
-                var text=CreateText(new[]{"ОХРАНА","ПОЛИС","КУРЬЕР"}[slot],card.transform,new Vector3(0,.07f,0),.012f,36,Color.white);
+                var text=CreateText(new[]{"ОХРАНА · 12","ПОЛИС · 14","КУРЬЕР · 16"}[slot],card.transform,new Vector3(0,.07f,0),.012f,36,Color.white);
                 text.GetComponent<BarLabelLayout>().width=.22f;
             }
-            Notify("Торговец у стойки на три минуты. «Оплата при жизни тоже принимается».");
+            Notify("Для покупки положите карточку услуги на кассу, затем положите туда жетон.");
         }
 
         private void BuyService(BarAction service)
@@ -950,7 +970,7 @@ namespace Zombar
             if (rightArmDisabled) builder.Append("\nПравая рука отключена");
             if (leftArmDisabled) builder.Append("\nЛевая рука отключена");
             if (eyeInjured) builder.Append("\nЗрение сужено");
-            if (gameOver) builder.Append("\nСМЕНА ЗАКРЫТА · встряхните колокольчик для новой смены");
+            if (gameOver) builder.Append("\nСМЕНА ЗАКРЫТА");
             Hud.SetStatus(builder.ToString());
             Hud.SetMoney(money,playerHealth,bouncerCharges,titanCharges,Mathf.Max(0,Mathf.CeilToInt(deliveryUntil-Time.time)),trader == null ? 0 : Mathf.Max(1,Mathf.CeilToInt(trader.leavesAt-Time.time)));
         }

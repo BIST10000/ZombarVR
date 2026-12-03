@@ -30,6 +30,17 @@ namespace Zombar
         private Renderer drinkLiquid;
         private Vector3? lastInteractionPosition;
 
+        private List<Mesh> ownedMeshes;
+        internal void OwnMesh(Mesh mesh)
+        {
+            if (ownedMeshes == null) ownedMeshes = new List<Mesh>();
+            ownedMeshes.Add(mesh);
+        }
+        private void OnDestroy()
+        {
+            if (ownedMeshes != null) foreach (var mesh in ownedMeshes) Destroy(mesh);
+        }
+
         public void SetDrinkRenderer(Renderer liquid)
         {
             drinkLiquid = liquid;

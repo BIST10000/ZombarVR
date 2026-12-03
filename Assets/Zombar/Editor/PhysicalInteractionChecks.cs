@@ -9,6 +9,40 @@ namespace ZombarEditor
     public static class PhysicalInteractionChecks
     {
         private static void Check(bool condition,string message) { if(!condition) throw new Exception("PHYSICAL CHECK FAILED: "+message); }
+        private static void CheckDonor(PhysicalBar bar, BarHand hand)
+        {
+            var donor = bar.GetComponent<DonorParts>();
+            var head = bar.helper.GetComponentInChildren<Animator>().GetBoneTransform(HumanBodyBones.Head);
+            var eye = BarProp.All.First(p => p.kind == PropKind.HelperEye);
+            var arm = BarProp.All.First(p => p.kind == PropKind.HelperArm);
+            var pose = head.localRotation;
+            var socket = head.InverseTransformPoint(eye.transform.position);
+            head.localRotation *= Quaternion.Euler(0, 30, 0);
+            donor.SendMessage("LateUpdate");
+            Check(Vector3.Distance(eye.transform.position, head.TransformPoint(socket)) < .001f, "eye follows head rotation");
+            head.localRotation = pose;
+            donor.SendMessage("LateUpdate");
+
+            var skins = bar.helper.GetComponentsInChildren<SkinnedMeshRenderer>();
+            var original = skins.Select(r => r.sharedMesh).ToArray();
+            hand.transform.position = arm.home;
+            Check(arm.Grab(hand), "donor wrist can be gripped");
+            arm.transform.position += Vector3.forward * .28f;
+            bar.SendMessage("Update");
+            var item = hand.Held;
+            Check(item && item.kind == PropKind.Flesh, "detached arm stays in the hand");
+            Check(item.GetComponentsInChildren<MeshFilter>().Any(f => f.sharedMesh.GetIndexCount(0) > 0),
+                "detached arm contains donor geometry");
+            Check(skins.Where((r,i) => r.sharedMesh != original[i]).Any(), "donor mesh changes while arm is absent");
+            arm.readyAt = Time.time;
+            var regrow = (System.Collections.IEnumerator)typeof(PhysicalBar).GetMethod("Regrow",
+                BindingFlags.Instance | BindingFlags.NonPublic).Invoke(bar, new object[]{arm});
+            regrow.MoveNext();
+            Check(skins.Select(r => r.sharedMesh).SequenceEqual(original), "regeneration restores original donor mesh");
+            item.Release(Vector3.zero);
+            item.gameObject.SetActive(false);
+            UnityEngine.Object.Destroy(item.gameObject);
+        }
         public static string Run()
         {
             var bar=PhysicalBar.Instance;
@@ -20,6 +54,7 @@ namespace ZombarEditor
             hand.enabled=false;
             try
             {
+                CheckDonor(bar, hand);
                 Check(shaker.Grab(hand),"object can be gripped");
                 Check(!shaker.Grab(hand),"held object cannot be acquired twice");
                 shaker.Release(new Vector3(1,0,0));
@@ -166,6 +201,8 @@ namespace ZombarEditor
                 string recipe=(string)type.GetField("recipe").GetValue(first);
                 string id=(string)type.GetField("id").GetValue(first);
                 var physical=PhysicalPatron.All.First(p=>p.id==id);
+                physical.transform.position=(Vector3)typeof(PhysicalPatron).GetField("destination",flags).GetValue(physical);
+                typeof(PhysicalPatron).GetMethod("Update",flags).Invoke(physical,null);
                 glass.recipe=Array.IndexOf(PhysicalBar.Recipes,recipe);
                 glass.quality=65;
                 glass.transform.position=physical.ReceivePosition;

@@ -15,29 +15,43 @@ namespace ZombarEditor
         [MenuItem("НЕКРО-ПАБ/Собрать Windows для проверки без шлема")]
         public static void BuildWindows()
         {
+            BuildPlayer(false);
+        }
+
+        [MenuItem("НЕКРО-ПАБ/Собрать Windows OpenXR")]
+        public static void BuildWindowsOpenXR()
+        {
+            BuildPlayer(true);
+        }
+
+        private static void BuildPlayer(bool openXR)
+        {
             QuestBuild.PrepareScene();
-            Directory.CreateDirectory("Builds/Desktop");
+            var output = openXR ? "Builds/WindowsOpenXR" : "Builds/Desktop";
+            Directory.CreateDirectory(output);
             var xr = XRGeneralSettingsPerBuildTarget.XRGeneralSettingsForBuildTarget(BuildTargetGroup.Standalone);
             bool startXR = xr != null && xr.InitManagerOnStart;
             var loaders=xr!=null&&xr.Manager!=null?xr.Manager.activeLoaders.ToList():null;
+            if (openXR && (loaders == null || !loaders.Any(loader => loader is UnityEngine.XR.OpenXR.OpenXRLoader)))
+                throw new BuildFailedException("Enable the Standalone OpenXR loader in XR Plug-in Management.");
             var backend=PlayerSettings.GetScriptingBackend(NamedBuildTarget.Standalone);
             try
             {
-                if (xr != null) { xr.InitManagerOnStart = false; EditorUtility.SetDirty(xr); }
-                if(loaders!=null) { xr.Manager.TrySetLoaders(new List<XRLoader>());EditorUtility.SetDirty(xr.Manager); }
+                if (xr != null) { xr.InitManagerOnStart = openXR; EditorUtility.SetDirty(xr); }
+                if(!openXR && loaders!=null) { xr.Manager.TrySetLoaders(new List<XRLoader>());EditorUtility.SetDirty(xr.Manager); }
                 PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone,ScriptingImplementation.Mono2x);
                 AssetDatabase.SaveAssets();
                 var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions {
-                    scenes = new[] { "Assets/Scenes/ZombieBar.unity" },
-                    locationPathName = "Builds/Desktop/NecroPub.exe",
+                    scenes = new[] { "Assets/Scenes/MainMenu.unity", "Assets/Scenes/ZombieBar.unity" },
+                    locationPathName = output + "/NecroPub.exe",
                     target = BuildTarget.StandaloneWindows64,
                     options = BuildOptions.Development
                 });
-                File.WriteAllText("Builds/Desktop/build-result.txt", report.summary.result+"\n"+
+                File.WriteAllText(output + "/build-result.txt", report.summary.result+"\n"+
                     report.summary.totalErrors+" errors\n"+report.summary.totalSize+" bytes");
                 if(report.summary.result!=BuildResult.Succeeded) throw new BuildFailedException("Desktop build failed");
-                File.Copy("Assets/Zombar/Art/External/Environment/PROVENANCE.md","Builds/Desktop/ASSET-CREDITS.md",true);
-                Debug.Log("Desktop rehearsal ready: Builds/Desktop/NecroPub.exe");
+                File.Copy("Assets/Zombar/Art/External/Environment/PROVENANCE.md",output + "/ASSET-CREDITS.md",true);
+                Debug.Log("Windows build ready: " + output + "/NecroPub.exe");
             }
             finally
             {

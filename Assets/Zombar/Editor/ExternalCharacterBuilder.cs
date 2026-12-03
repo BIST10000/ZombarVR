@@ -24,10 +24,21 @@ namespace ZombarEditor
             var attack = ImportMotion("Zombie_Punching", true);
             var dead = ImportMotion("Zombie_Death", false);
             var controller = CreateController(idle, attack, dead);
+            PrepareWalk();
             BuildModel(catalog, "Warzombie_F_Pedroso.fbx", "PatronMale", 1.82f, controller);
             BuildModel(catalog, "Zombiegirl_W_Kurniawan.fbx", "PatronFemale", 1.73f, controller);
             BuildModel(catalog, "Yaku_J_Ignite.fbx", "Helper", 1.83f, controller);
             BuildModel(catalog, "Mutant.fbx", "Titan", 3.05f, controller);
+            AssetDatabase.SaveAssets();
+        }
+
+        public static void PrepareWalk()
+        {
+            var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(Output + "ExternalPatron.controller");
+            var machine = controller.layers[0].stateMachine;
+            var walk = machine.states.Select(s => s.state).FirstOrDefault(s => s.name == "Walk") ?? machine.AddState("Walk");
+            walk.motion = ImportMotion("Zombie_Walk", true);
+            EditorUtility.SetDirty(walk);
             AssetDatabase.SaveAssets();
         }
 
@@ -112,6 +123,7 @@ namespace ZombarEditor
             importer.animationType = ModelImporterAnimationType.Human;
             importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
             importer.importAnimation = false;
+            if (name == "Helper") importer.isReadable = true;
             importer.importBlendShapes = true;
             importer.importNormals = ModelImporterNormals.Import;
             importer.importTangents = ModelImporterTangents.CalculateMikk;

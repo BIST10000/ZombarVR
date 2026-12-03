@@ -24,6 +24,8 @@ namespace Zombar
 
         private void Update()
         {
+            if (frames == 1 && ZombieBarGame.Instance != null && ZombieBarGame.Instance.MenuOpen)
+                ZombieBarGame.Instance.BeginShift();
             if (++frames < (checkedRules ? 75 : 12) || ZombieBarGame.Instance == null) return;
             try
             {

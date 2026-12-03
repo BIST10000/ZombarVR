@@ -11,7 +11,7 @@ namespace Zombar
         {
             if (order < 0) return null;
             foreach (var patron in All)
-                if (patron != null && !patron.Dining && !patron.Defeated && !patron.Approaching && patron.order == order)
+                if (patron != null && !patron.Chasing && !patron.Dining && !patron.Defeated && !patron.Approaching && patron.order == order)
                     return patron;
             return null;
         }
@@ -44,6 +44,7 @@ namespace Zombar
         private void Start()
         {
             animator = GetComponentInChildren<Animator>();
+            previousFootPosition = transform.position;
             originalPosition = transform.position;
             originalRotation = transform.rotation;
         }
@@ -57,10 +58,11 @@ namespace Zombar
             return Vector3.Distance(from + segment * t, head) < (giant ? .55f : .32f);
         }
         public void Punch() { ZombieBarGame.Instance?.PhysicalPunch(id); }
-        public void SetAngry(bool angry) { chasing = angry; if (animator != null) animator.SetBool("Angry", angry); }
+        public void SetAngry(bool angry) { chasing = angry; if (angry) Approaching = false; if (animator != null) animator.SetBool("Angry", angry); }
         public void Defeat()
         {
             Defeated = true;
+            previousFootPosition = transform.position;
             originalPosition = transform.position;
             originalRotation = transform.rotation;
             if (animator != null) animator.SetBool("Dead", true);
@@ -75,8 +77,11 @@ namespace Zombar
             ZombieBarGame.Instance?.PhysicalHarvest(id);
             if (bar != null) { bar.SpawnIngredient(PropKind.Flesh, ReceivePosition); bar.SpawnIngredient(PropKind.Eye, ReceivePosition + Vector3.right * 0.12f); }
         }
+        public bool Chasing => chasing;
         public bool Dining { get; private set; }
         private bool chasing, seated;
+        private Vector3 previousFootPosition;
+        private bool walking;
         private float seatX;
         private Transform drink;
         public bool WithinReach => Camera.main && Vector2.Distance(new Vector2(transform.position.x,transform.position.z),
@@ -90,6 +95,11 @@ namespace Zombar
         }
         private System.Collections.IEnumerator ExitHall()
         {
+            if (transform.position.z < .4f)
+            {
+                float aisle = destination.x < 0 ? -3.22f : 3.22f;
+                while (!Walk(new Vector3(aisle,0,transform.position.z),1.9f)) yield return null;
+            }
             while (!Walk(new Vector3(transform.position.x,0,3.9f),1.5f)) yield return null;
             while (!Walk(new Vector3(5.45f,0,5.72f),1.5f)) yield return null;
             Destroy(gameObject);
@@ -149,6 +159,15 @@ namespace Zombar
         }
         private void LateUpdate()
         {
+            float distance = Vector3.Distance(previousFootPosition, transform.position);
+            previousFootPosition = transform.position;
+            bool moving = distance > .00001f && !seated && !Defeated;
+            if (animator && moving != walking)
+            {
+                walking = moving;
+                animator.CrossFadeInFixedTime(moving ? "Walk" : Defeated ? "Dead" : chasing ? "Attack" : "Idle", .15f);
+            }
+            if (animator) animator.speed = moving ? Mathf.Clamp(distance / Mathf.Max(.0001f, Time.deltaTime) / (giant ? 1.4f : .95f), .4f, 2f) : 1f;
             if (!seated) return;
             for (int leg=0; leg<2; leg++)
             {

@@ -9,6 +9,7 @@ namespace Zombar
     {
         private Camera view;
         private float pitch;
+        private bool alignHeadOnSpawn;
         private float desktopHeight = 1.64f;
         private float seatedOffset;
         private CharacterController walker;
@@ -16,11 +17,49 @@ namespace Zombar
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetDesktopHand() { DesktopHand = XRNode.RightHand; }
         private void Awake() { view = GetComponentInChildren<Camera>(); pitch = view != null ? view.transform.localEulerAngles.x : 0; }
+        public void PlaceAtBar()
+        {
+            var capsule = GetComponent<CharacterController>();
+            if (capsule) capsule.enabled = false;
+            transform.SetPositionAndRotation(new Vector3(0,.035f,-1.45f), Quaternion.identity);
+            seatedOffset = 0;
+            alignHeadOnSpawn = true;
+            desktopHeight = 1.64f;
+            pitch = 0;
+            if (view && view.transform != transform)
+            {
+                if (XRSettings.isDeviceActive)
+                {
+                    var origin = GetComponent<Unity.XR.CoreUtils.XROrigin>();
+                    if (origin)
+                    {
+                        origin.CameraYOffset = desktopHeight;
+                        origin.RequestedTrackingOriginMode = Unity.XR.CoreUtils.XROrigin.TrackingOriginMode.Floor;
+                    }
+                }
+                else
+                {
+                    view.transform.localRotation = Quaternion.identity;
+                    view.transform.position = transform.position + Vector3.up * desktopHeight;
+                }
+            }
+            if (capsule) capsule.enabled = true;
+            Physics.SyncTransforms();
+        }
         private void Update()
         {
-            if (view == null) return;
+            if (view == null || ZombieBarGame.Instance?.MenuOpen == true) return;
             if (XRSettings.isDeviceActive)
             {
+                var head = InputDevices.GetDeviceAtXRNode(XRNode.Head);
+                if (alignHeadOnSpawn && head.TryGetFeatureValue(UnityEngine.XR.CommonUsages.devicePosition, out Vector3 pose))
+                {
+                    var eye = view.transform.position;
+                    transform.position += new Vector3(-eye.x, 0, -1.45f-eye.z);
+                    if (eye.y < .22f && pose.y < .22f && view.transform.parent != transform)
+                        view.transform.parent.position += Vector3.up * (1.675f-eye.y);
+                    alignHeadOnSpawn = false;
+                }
                 var controller = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
                 bool crouch = controller.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primary2DAxisClick, out bool click) && click;
                 float nextOffset = Mathf.MoveTowards(seatedOffset, crouch ? -.75f : 0f, Time.unscaledDeltaTime * 2f);
