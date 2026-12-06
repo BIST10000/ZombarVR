@@ -115,10 +115,6 @@ namespace Zombar
                 }
                 walker.Move(direction.normalized * (Time.deltaTime * 1.4f));
             }
-            var game = ZombieBarGame.Instance;
-            if (game != null && game.Hud != null && Time.timeSinceLevelLoad < 12f)
-                game.Hud.SetHint((DesktopHand == XRNode.RightHand ? "Правая рука" : "Левая рука") +
-                    "  |  ЛКМ взять  ·  F наклон  ·  Ctrl присесть  ·  Tab сменить руку");
         }
     }
 }

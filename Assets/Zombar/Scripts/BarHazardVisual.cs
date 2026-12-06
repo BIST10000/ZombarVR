@@ -12,7 +12,7 @@ namespace Zombar
         private Light glow;
         private float seed;
         private Texture2D ripples;
-        private Mesh puddle;
+        private Mesh floodSurface;
         private Material waterMaterial;
 
         public void Initialize(bool fire, Material markerMaterial)
@@ -51,25 +51,26 @@ namespace Zombar
 
         private void BuildFlood()
         {
-            var water = new GameObject("Лужа", typeof(MeshFilter), typeof(MeshRenderer));
+            var floor = GameObject.Find("Пол · потёртая плитка");
+            var floorRenderer = floor ? floor.GetComponent<Renderer>() : null;
+            Bounds bounds = floorRenderer ? floorRenderer.bounds :
+                new Bounds(new Vector3(0f, -0.2f, 1f), new Vector3(13f, 0.4f, 11f));
+            var water = new GameObject("Вода на полу бара", typeof(MeshFilter), typeof(MeshRenderer));
             water.transform.SetParent(transform, false);
-            water.transform.localPosition = Vector3.down * .104f;
-            const int edges = 96;
-            var vertices = new Vector3[edges+1];
-            var uv = new Vector2[edges+1];
-            var triangles = new int[edges*3];
-            for (int i = 0; i < edges; i++)
-            {
-                float angle = 2 * Mathf.PI * i / edges;
-                float r = 1 + .09f * Mathf.Sin(3*angle) + .065f * Mathf.Cos(7*angle);
-                vertices[i+1] = new Vector3(2.7f*r*Mathf.Cos(angle),0,2.1f*r*Mathf.Sin(angle));
-                uv[i+1] = new Vector2(vertices[i+1].x, vertices[i+1].z) * .8f;
-                triangles[i*3+1] = 1+(i+1)%edges;
-                triangles[i*3+2] = i+1;
-            }
-            puddle = new Mesh { vertices = vertices, uv = uv, triangles = triangles };
-            puddle.RecalculateNormals();
-            water.GetComponent<MeshFilter>().sharedMesh = puddle;
+            water.transform.position = new Vector3(bounds.center.x, bounds.max.y + 0.04f, bounds.center.z);
+            float halfWidth = bounds.extents.x;
+            float halfDepth = bounds.extents.z;
+            var vertices = new[] {
+                new Vector3(-halfWidth, 0f, -halfDepth), new Vector3(-halfWidth, 0f, halfDepth),
+                new Vector3(halfWidth, 0f, halfDepth), new Vector3(halfWidth, 0f, -halfDepth)
+            };
+            var uv = new Vector2[vertices.Length];
+            for (int i = 0; i < vertices.Length; i++)
+                uv[i] = new Vector2(vertices[i].x, vertices[i].z) * 0.8f;
+            floodSurface = new Mesh { name = "Поверхность потопа", vertices = vertices,
+                uv = uv, triangles = new[] { 0, 1, 2, 0, 2, 3 } };
+            floodSurface.RecalculateNormals();
+            water.GetComponent<MeshFilter>().sharedMesh = floodSurface;
             waterMaterial = CreateMaterial(new Color(.54f,.73f,.76f,.64f),false,true);
             waterMaterial.SetFloat("_SrcBlend",(float)BlendMode.SrcAlpha);
             waterMaterial.SetFloat("_DstBlend",(float)BlendMode.OneMinusSrcAlpha);
@@ -182,7 +183,7 @@ namespace Zombar
         private void OnDestroy()
         {
             if (ripples) Destroy(ripples);
-            if (puddle) Destroy(puddle);
+            if (floodSurface) Destroy(floodSurface);
             foreach (var material in materials) Destroy(material);
         }
     }

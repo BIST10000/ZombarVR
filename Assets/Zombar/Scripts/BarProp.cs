@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Zombar
 {
-    public enum PropKind { BloodBottle, Eye, Flesh, Shaker, Glass, Cleaver, Rag, Pump, Syringe, Coin, Offer, Bell, HelperArm, HelperEye, Mushroom, FishBones }
+    public enum PropKind { BloodBottle, Eye, Flesh, Shaker, Glass, Cleaver, Rag, Pump, Syringe, Coin, Offer, Bell, HelperArm, HelperEye, Mushroom, FishBones, DonorArm, DownedGuest }
 
     [RequireComponent(typeof(Rigidbody))]
     public sealed class BarProp : MonoBehaviour
@@ -75,8 +75,11 @@ namespace Zombar
         {
             if (IsHeld || Time.time < readyAt) return false;
             if (kind == PropKind.Shaker && PhysicalBar.Instance?.Mixer?.Running == true) return false;
+            if (kind == PropKind.HelperEye) transform.SetParent(null,true);
+            if (kind == PropKind.DownedGuest)
+                carryPoint = transform.InverseTransformPoint(GetComponent<BoxCollider>().ClosestPoint(hand.transform.position));
             Holder = hand;
-            Body.isKinematic = anchored;
+            Body.isKinematic = anchored || kind == PropKind.DownedGuest;
             if (!anchored) Body.useGravity = false;
             return true;
         }
@@ -105,6 +108,7 @@ namespace Zombar
             lastInteractionPosition = null;
             previousVelocity = Vector3.zero; shakeGate = 0;
         }
+        private Vector3 carryPoint;
         private void FixedUpdate()
         {
             if (!IsHeld && kind == PropKind.Glass && recipe >= 0)
@@ -124,6 +128,13 @@ namespace Zombar
             }
             if (!IsHeld) return;
             Vector3 desired = Holder.transform.TransformPoint(gripOffset);
+            if (kind == PropKind.DownedGuest)
+            {
+                var worldGrip = Body.position + Body.rotation * Vector3.Scale(carryPoint,transform.lossyScale);
+                var deltaPosition = Holder.transform.position - worldGrip;
+                Body.MovePosition(Body.position + Vector3.ClampMagnitude(deltaPosition, 5f * Time.fixedDeltaTime));
+                return;
+            }
             if (kind == PropKind.Pump) return;
             if (anchored) { Body.MovePosition(desired); return; }
             // Drive a dynamic body so the solver can stop the grip against solid surfaces.
@@ -135,6 +146,7 @@ namespace Zombar
         }
         private void Update()
         {
+            if (kind == PropKind.DownedGuest && GetComponent<BoxCollider>().bounds.max.y >= -1f) return;
             if (transform.position.y < -0.4f || Vector3.Distance(home, transform.position) > 7f) ResetHome();
         }
         public void SampleShake(Vector3 velocity, float time)

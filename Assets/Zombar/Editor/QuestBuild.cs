@@ -404,7 +404,7 @@ namespace ZombarEditor
             Directory.CreateDirectory("Builds/Quest");
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
-                scenes = new[] { "Assets/Scenes/MainMenu.unity", "Assets/Scenes/ZombieBar.unity" },
+                scenes = new[] { "Assets/Scenes/MainMenu.unity", "Assets/Scenes/ZombieBar.unity", "Assets/Scenes/Death.unity" },
                 locationPathName = "Builds/Quest/NecroPub.apk",
                 target = BuildTarget.Android,
                 options = BuildOptions.None

@@ -33,9 +33,20 @@ namespace Zombar
         public static readonly string[] Recipes = CocktailRecipes.Names;
 
         private void Awake() { Instance = this; }
+        private Transform storage;
         private DonorParts donorParts;
         private void Start()
         {
+            storage = GameObject.Find("Поднос ингредиентов")?.transform;
+            if (storage)
+            {
+                var sign = new GameObject("Подпись хранилища").AddComponent<TextMesh>();
+                sign.transform.SetParent(transform,false);
+                sign.transform.position = storage.position + new Vector3(0,.14f,.22f);
+                sign.text = "ЗАПАСЫ: глаз · плоть · гриб · рыбьи кости\nПоложите руку на поднос";
+                sign.anchor = TextAnchor.MiddleCenter; sign.alignment = TextAlignment.Center;
+                sign.characterSize = .003f; sign.fontSize = 36;
+            }
             var arm = BarProp.All.Find(p => p.kind == PropKind.HelperArm);
             var eye = BarProp.All.Find(p => p.kind == PropKind.HelperEye);
             if (helper && arm && eye)
@@ -84,7 +95,7 @@ namespace Zombar
             RefillTray();
             gameObject.AddComponent<BarWorkflow>();
             Mixer = gameObject.AddComponent<BarMixer>();
-            Game?.Hud?.SetHint("Хват — взять и удерживать · поднесите бокал к чаше, чтобы налить коктейль");
+
         }
 
         public static GameObject MakeVisual(string model, Transform parent, Vector3 size, Color tint)
@@ -197,9 +208,33 @@ namespace Zombar
                     continue;
                 }
                 if (Game.GameOver) continue;
+                if (prop.kind == PropKind.DownedGuest && !prop.IsHeld && storage)
+                {
+                    Vector3 target = storage.position + Vector3.up*.15f;
+                    Vector3 closest = prop.GetComponent<BoxCollider>().ClosestPoint(target);
+                    if (Vector3.Distance(target,closest) < .20f && Game.DepositGuest(prop.GetComponent<PhysicalPatron>().id))
+                    {
+                        for (int i=0;i<5;i++)
+                            SpawnIngredient(i<3 ? PropKind.Flesh : PropKind.Eye,
+                                storage.position + new Vector3((i%3-1)*.12f,.09f,(i/3-.5f)*.16f));
+                        continue;
+                    }
+                }
+                if (prop.kind == PropKind.DonorArm && !prop.IsHeld && storage &&
+                    Mathf.Abs(prop.transform.position.x-storage.position.x)<.31f &&
+                    Mathf.Abs(prop.transform.position.z-storage.position.z)<.30f &&
+                    Mathf.Abs(prop.transform.position.y-storage.position.y)<.22f)
+                {
+                    prop.gameObject.SetActive(false);
+                    Destroy(prop.gameObject);
+                    int portions = Random.Range(1,3);
+                    for (int i=0;i<portions;i++) SpawnIngredient(PropKind.Flesh,storage.position+new Vector3(i*.09f,.07f,.06f));
+                    Game.Tell($"В лотке: плоть ×{portions}");
+                    continue;
+                }
                 if (TryDepositIngredient(prop)) continue;
                 if (prop.kind == PropKind.BloodBottle || prop.kind == PropKind.Shaker) ProcessPour(prop);
-                if (prop.kind == PropKind.Glass && prop.recipe >= 0 && !prop.IsHeld) TryServeGlass(prop);
+                if (prop.kind == PropKind.Glass && prop.recipe >= 0) TryServeGlass(prop);
                 if (prop.kind == PropKind.Rag && prop.IsHeld && Mathf.Abs(prop.transform.position.y - 1.23f) < 0.15f)
                 { wipeDistance += distance; if (wipeDistance > 0.8f) { Game.PhysicalWipe(); wipeDistance = 0; } }
                 if (prop.kind == PropKind.Cleaver && prop.IsHeld && distance > 0.01f)
@@ -254,8 +289,8 @@ namespace Zombar
             patronBuffer.AddRange(PhysicalPatron.All);
             foreach (var patron in patronBuffer)
             {
-                if (patron == null || patron.Chasing || patron.Dining || patron.Defeated || patron.Approaching ||
-                    (Game.DeliveryActive && patron.order != glass.recipe) ||
+                if (patron == null || !patron.AcceptsOrders ||
+                    ((glass.IsHeld || Game.DeliveryActive) && patron.order != glass.recipe) ||
                     Vector3.Distance(glass.transform.position, patron.ReceivePosition) > 0.23f) continue;
                 Game.PhysicalServe(patron.id, glass.recipe, glass.quality);
                 glass.ResetHome();
@@ -378,7 +413,7 @@ namespace Zombar
             bool eye = prop.kind == PropKind.HelperEye;
             var hand = prop.Holder;
             var item = SpawnIngredient(eye ? PropKind.Eye : PropKind.Flesh, prop.transform.position);
-            if (!eye && donorParts) donorParts.DetachArm(item);
+            if (!eye && donorParts) { item.kind = PropKind.DonorArm; item.label = "Рука · положите на поднос ингредиентов"; donorParts.DetachArm(item); }
             prop.Release(Vector3.zero); prop.transform.position = prop.home;
             hand.TakeDonorPart(item);
             prop.readyAt = Time.time + (eye ? 12 : 16);
@@ -406,7 +441,8 @@ namespace Zombar
             StopAllCoroutines();
             foreach (var prop in BarProp.All.ToArray())
             {
-                if (prop.kind == PropKind.Eye || prop.kind == PropKind.Flesh || prop.kind == PropKind.Mushroom || prop.kind == PropKind.FishBones) { Destroy(prop.gameObject); continue; }
+                if (prop.kind == PropKind.DownedGuest) continue;
+                if (prop.kind == PropKind.DonorArm || prop.kind == PropKind.Eye || prop.kind == PropKind.Flesh || prop.kind == PropKind.Mushroom || prop.kind == PropKind.FishBones) { Destroy(prop.gameObject); continue; }
                 if (prop.kind == PropKind.HelperArm && donorParts) donorParts.RestoreArm();
                 if (prop.attachedLimb != null) prop.attachedLimb.localScale = Vector3.one;
                 foreach (var renderer in prop.GetComponentsInChildren<Renderer>()) renderer.enabled = true;

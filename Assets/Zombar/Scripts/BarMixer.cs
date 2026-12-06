@@ -42,6 +42,7 @@ namespace Zombar
             liquid.GetComponent<Renderer>().sharedMaterial = Resources.Load<Material>("PhysicalBar/BloodStream");
         }
 
+        private AudioSource motorSound;
         public bool Press()
         {
             var cup = PhysicalBar.Instance.shaker;
@@ -51,6 +52,7 @@ namespace Zombar
                 ZombieBarGame.Instance.Tell("Сначала добавьте ингредиенты по рецепту.");
                 return false;
             }
+            if (!motorSound) motorSound = BarAudio.AttachLoop(gameObject,"Mixer"); else motorSound.Play();
             finishesAt = Time.time + 2.5f;
             cup.Body.isKinematic = true;
             cup.Body.position = cup.home;
@@ -81,7 +83,8 @@ namespace Zombar
             var cup = PhysicalBar.Instance.shaker;
             if (Running && (Time.time >= finishesAt || ZombieBarGame.Instance.GameOver || cup.PortionCount == 0))
             {
-                finishesAt = 0;
+                if (motorSound) motorSound.Stop();
+            finishesAt = 0;
                 cup.Body.isKinematic = false;
                 if (!ZombieBarGame.Instance.GameOver && cup.PortionCount > 0) PhysicalBar.Instance.FinishMix(cup);
             }
@@ -104,6 +107,7 @@ namespace Zombar
 
         private void OnDisable()
         {
+            if (motorSound) motorSound.Stop();
             finishesAt = 0;
             if (PhysicalBar.Instance != null && PhysicalBar.Instance.shaker != null && PhysicalBar.Instance.shaker.Body != null)
                 PhysicalBar.Instance.shaker.Body.isKinematic = false;

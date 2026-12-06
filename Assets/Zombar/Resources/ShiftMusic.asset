@@ -1,0 +1,18 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0198e121d59e483588021f1bb9ab0366, type: 3}
+  m_Name: ShiftMusic
+  m_EditorClassIdentifier: 
+  background:
+  - {fileID: 8300000, guid: 626ed306efa64f879ffbab50f46a7f87, type: 3}
+  - {fileID: 8300000, guid: 05cadbf54160443c9a12f15536cd9d4a, type: 3}
+  gameOver: {fileID: 8300000, guid: 15258d4257ef403bb494ed2014ce6bda, type: 3}

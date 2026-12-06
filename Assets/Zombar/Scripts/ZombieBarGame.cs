@@ -1,5 +1,5 @@
 using System.Collections.Generic;
-using System.Text;
+
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -29,6 +29,7 @@ namespace Zombar
         {
             public GameObject root;
             public float leavesAt;
+            public TextMesh sign;
         }
 
         public static ZombieBarGame Instance { get; private set; }
@@ -58,7 +59,7 @@ namespace Zombar
             get
             {
                 foreach (var patron in patrons)
-                    if (!patron.corpse && !patron.root.GetComponent<PhysicalPatron>().Approaching) return System.Array.IndexOf(recipes, patron.recipe);
+                    if (patron.root.GetComponent<PhysicalPatron>().AcceptsOrders) return System.Array.IndexOf(recipes, patron.recipe);
                 return -1;
             }
         }
@@ -161,6 +162,8 @@ namespace Zombar
         private bool rightArmDisabled;
         private bool leftArmDisabled;
         private bool eyeInjured;
+        private const float RecoverySeconds = 45f;
+        private float recoveryRemaining;
         private float eventIn = 120f;
         private float traderIn = 32f;
         private float guestIn;
@@ -226,8 +229,8 @@ namespace Zombar
         {
             if (main) { UnityEngine.SceneManagement.SceneManager.LoadScene("MainMenu"); return; }
             MenuOpen = true;
-            Time.timeScale = 0;
-            Hud.ShowMenu(playerCamera, main);
+            Time.timeScale = 1;
+            UnityEngine.SceneManagement.SceneManager.LoadScene("Death");
         }
 
         public void BeginShift()
@@ -253,7 +256,14 @@ namespace Zombar
             if (helperEye != null) helperEye.gameObject.SetActive(Time.time >= helperEyeReady);
             float dt = Time.deltaTime;
             if (!gameOver)
+            {
+                if (recoveryRemaining > 0f)
+                {
+                    recoveryRemaining -= dt;
+                    if (recoveryRemaining <= 0f) ClearInjuries();
+                }
                 TickPatrons(dt);
+            }
             if (!gameOver)
             {
                 if (trader != null && Time.time >= trader.leavesAt) CloseTrader(false);
@@ -278,7 +288,7 @@ namespace Zombar
                     StartRandomEvent();
             }
 
-            if (!gameOver && patrons.Count < 2)
+            if (!gameOver && HasGuestSlot())
             {
                 guestIn -= dt;
                 if (guestIn <= 0f)
@@ -430,12 +440,8 @@ namespace Zombar
                     if (patron.attackIn <= 0f && patron.root.GetComponent<PhysicalPatron>().WithinReach)
                     {
                         if (patron.giant) TitanStrike(); else DamagePlayer("Дебошир ударил бармена");
-                        if (!patron.giant)
-                        {
-                            SendAway(patron);
-                            continue;
-                        }
-                        patron.attackIn = patron.giant ? 3.5f : 7.5f;
+                        SendAway(patron);
+                        continue;
                     }
                 }
                 UpdatePatronSign(patron);
@@ -449,26 +455,20 @@ namespace Zombar
             Patron patron = FindPatron(id);
             if (patron == null || patron.corpse)
                 return;
-            if (patron.giant)
-            {
-                TitanStrike();
-                SetPatronLook(patron, true);
-                patron.angry = true;
-                patron.attackIn = Mathf.Min(patron.attackIn, 2f);
-                return;
-            }
-
             if (!patron.angry)
             {
                 patron.angry = true;
-                patron.attackIn = 6f;
+                patron.attackIn = .5f;
+                SetPatronLook(patron, true);
             }
+            if (patron.giant) return;
             patron.health -= damage + strengthLevel;
             BarAudio.Play("hit");
-            SetPatronLook(patron, true);
             if (patron.health <= 0)
             {
                 patron.corpse = true;
+                guestIn = 5f;
+                if (patron.sign) patron.sign.gameObject.SetActive(false);
                 patron.angry = false;
                 if (patron.serveTarget != null) patron.serveTarget.gameObject.SetActive(false);
                 if (patron.fightTarget != null) patron.fightTarget.gameObject.SetActive(false);
@@ -477,7 +477,7 @@ namespace Zombar
             }
             else
             {
-                Notify("Удар! Ещё " + patron.health + " попадание(й) до победы.");
+                Notify("У гостя осталось ХП — " + patron.health);
             }
         }
 
@@ -492,6 +492,25 @@ namespace Zombar
             RemovePatron(patron);
             BarAudio.Play("harvest");
             Notify("Получены плоть и кровь. Холодильник увеличивает добычу плоти.");
+        }
+
+        private bool HasGuestSlot()
+        {
+            int active = 0;
+            foreach (var patron in patrons)
+                if (!patron.corpse && ++active == 2) return false;
+            return true;
+        }
+
+        public bool DepositGuest(string id)
+        {
+            var patron = FindPatron(id);
+            if (gameOver || patron == null || !patron.corpse || patron.giant) return false;
+            patron.root.SetActive(false);
+            RemovePatron(patron);
+            if (HasGuestSlot()) SpawnPatron(false);
+            Notify("Поднос: +3 плоти, +2 глаза.");
+            return true;
         }
 
         private void SpawnPatron(bool giant)
@@ -519,7 +538,7 @@ namespace Zombar
                 recipe = recipes[recipe],
                 root = body,
                 patience = servedCount == 0 ? 300f : giant ? 180f : Random.Range(150f, 180f),
-                health = 2,
+                health = 8,
                 giant = giant,
                 angry = false,
                 attackIn = 6f
@@ -584,7 +603,7 @@ namespace Zombar
 
         private void RemovePatron(Patron patron)
         {
-            if (patron.root != null) Destroy(patron.root);
+            if (patron.root != null) { patron.root.SetActive(false); Destroy(patron.root); }
             if (patron.serveTarget != null) Destroy(patron.serveTarget.gameObject);
             if (patron.fightTarget != null) Destroy(patron.fightTarget.gameObject);
             if (patron.harvestTarget != null) Destroy(patron.harvestTarget.gameObject);
@@ -629,15 +648,19 @@ namespace Zombar
 
         private void RestoreBody()
         {
-            if (!rightArmDisabled && !leftArmDisabled && !eyeInjured) { Notify("Пока нечего восстанавливать."); return; }
+            if (playerHealth == 3 && !rightArmDisabled && !leftArmDisabled && !eyeInjured) { Notify("Пока нечего восстанавливать."); return; }
             if (blood < 2) { Notify("Нужно 2 порции крови для восстановления."); return; }
             blood -= 2;
-            rightArmDisabled = false;
-            leftArmDisabled = false;
-            eyeInjured = false;
             playerHealth = 3;
+            ClearInjuries();
+            Notify("Здоровье, зрение и обе руки восстановлены.");
+        }
+
+        private void ClearInjuries()
+        {
+            recoveryRemaining = 0f;
+            rightArmDisabled = leftArmDisabled = eyeInjured = false;
             RemoveVignette();
-            Notify("Помощник восстановил зрение и обе руки.");
         }
 
         private void TitanStrike()
@@ -645,6 +668,7 @@ namespace Zombar
             if (titanCharges > 0)
             {
                 titanCharges--;
+                recoveryRemaining = RecoverySeconds;
                 eyeInjured = true;
                 CreateVignette();
                 Notify("Страховка приняла удар. Руки целы, обзор сужен.");
@@ -668,6 +692,7 @@ namespace Zombar
             if (gameOver) return;
             BarAudio.Play("hurt");
             playerHealth--;
+            recoveryRemaining = RecoverySeconds;
             if (!rightArmDisabled && !leftArmDisabled)
             {
                 if (Random.value < 0.55f) rightArmDisabled = true;
@@ -845,10 +870,12 @@ namespace Zombar
                 new Vector3(1.91f,0,.82f),Quaternion.identity);
             trader.root.name = "Зомби-торговец";
 
-            TextMesh sign = CreateText("СТРАНСТВУЮЩИЙ ТОРГОВЕЦ\nКарточку на кассу → затем жетон", trader.root.transform,
+            trader.sign = CreateText(TraderCaption(), trader.root.transform,
                 new Vector3(0f, 2.02f, 0f), 0.075f, 36, new Color(1f, 0.82f, 0.46f));
-            sign.alignment = TextAlignment.Center;
-            sign.GetComponent<BarLabelLayout>().width = 1.05f;
+            trader.sign.alignment = TextAlignment.Center;
+            var layout = trader.sign.GetComponent<BarLabelLayout>();
+            layout.width = 1.15f;
+            layout.height = .24f;
             foreach (var service in new[]{BarAction.BouncerService,BarAction.TitanService,BarAction.CourierService})
             {
                 int slot = (int)service-(int)BarAction.BouncerService;
@@ -896,8 +923,7 @@ namespace Zombar
             marker.transform.localScale = Vector3.one * 0.38f;
             var markerMaterial = CreateMaterial(color);
             marker.GetComponent<Renderer>().sharedMaterial = markerMaterial;
-            TextMesh text = CreateText(label + "!", hazard.transform, new Vector3(0f, 0.55f, 0f), 0.1f, 48, color);
-            text.alignment = TextAlignment.Center;
+            BarAudio.AttachLoop(hazard, fire ? "Fire" : "Flood");
             BarTarget target = hazard.AddComponent<BarTarget>();
             target.action = fire ? BarAction.ExtinguishFire : BarAction.PumpFlood;
             target.displayLabel = label;
@@ -921,7 +947,7 @@ namespace Zombar
             Patron[] old = patrons.ToArray();
             for (int i = 0; i < old.Length; i++)
             {
-                if (old[i].root != null) Destroy(old[i].root);
+                if (old[i].root != null) { old[i].root.SetActive(false); Destroy(old[i].root); }
                 if (old[i].serveTarget != null) Destroy(old[i].serveTarget.gameObject);
                 if (old[i].fightTarget != null) Destroy(old[i].fightTarget.gameObject);
                 if (old[i].harvestTarget != null) Destroy(old[i].harvestTarget.gameObject);
@@ -934,45 +960,27 @@ namespace Zombar
             DestroyHazard("ПОТОП");
             blood = 2; eyes = 2; flesh = 2; bones = 0; money = 20;
             playerHealth = 3; barDamage = 0; servedCount = 0; qualityLevel = 0; strengthLevel = 0;
-            rightArmDisabled = leftArmDisabled = eyeInjured = gameOver = fireActive = floodActive = false;
+            gameOver = fireActive = floodActive = false;
             iceBox = sprinkler = sprinklerCharged = drainUpgrade = false;
             ValveAngle = 0; bouncerCharges = titanCharges = 0; deliveryUntil = 0;
             readyDrink = "";
             eventIn = 120f;
             traderIn = 32f;
             guestIn = 0f;
-            RemoveVignette();
+            ClearInjuries();
             SpawnPatron(false);
             SpawnPatron(true);
             RefreshHud();
             if (Hud != null) Hud.Notify("Новая смена. Приготовьте коктейль по заказу клиента.");
         }
 
+        private string TraderCaption() =>
+            $"СТРАНСТВУЮЩИЙ ТОРГОВЕЦ\nВаши жетоны — {money}";
+
         private void RefreshHud()
         {
-            if (Hud == null) return;
-            StringBuilder builder = new StringBuilder();
-            builder.Append("НЕКРО-ПАБ    ♥ ").Append(playerHealth).Append("\n");
-            builder.Append("Кровь ").Append(blood).Append("   Глаза ").Append(eyes).Append("   Плоть ").Append(flesh).Append("   Кости ").Append(bones).Append("\n");
-            builder.Append("Заказы: ");
-            int guests = 0;
-            for (int i = 0; i < patrons.Count; i++)
-            {
-                if (patrons[i].corpse) continue;
-                if (guests++ > 0) builder.Append("  |  ");
-                builder.Append(patrons[i].recipe).Append(patrons[i].angry ? " [БУЯНИТ]" : " [" + Mathf.CeilToInt(patrons[i].patience) + "с]");
-            }
-            if (guests == 0) builder.Append("ожидайте гостей");
-            builder.Append("\nВ стакане: ").Append(string.IsNullOrEmpty(readyDrink) ? "пусто" : readyDrink + " · " + drinkQuality + "%");
-            if (fireActive) builder.Append("\n🔥 ПОЖАР: потушить кровью до ").Append(Mathf.CeilToInt(fireLeft)).Append("с");
-            if (floodActive) builder.Append("\n").Append(FloodInstruction);
-            if (trader != null) builder.Append("\nТорговец уходит через ").Append(Mathf.CeilToInt(trader.leavesAt - Time.time)).Append("с");
-            if (rightArmDisabled) builder.Append("\nПравая рука отключена");
-            if (leftArmDisabled) builder.Append("\nЛевая рука отключена");
-            if (eyeInjured) builder.Append("\nЗрение сужено");
-            if (gameOver) builder.Append("\nСМЕНА ЗАКРЫТА");
-            Hud.SetStatus(builder.ToString());
-            Hud.SetMoney(money,playerHealth,bouncerCharges,titanCharges,Mathf.Max(0,Mathf.CeilToInt(deliveryUntil-Time.time)),trader == null ? 0 : Mathf.Max(1,Mathf.CeilToInt(trader.leavesAt-Time.time)));
+            if (Hud != null) Hud.SetHealth(playerHealth);
+            if (trader != null && trader.sign) trader.sign.text = TraderCaption();
         }
 
         private void Notify(string message)

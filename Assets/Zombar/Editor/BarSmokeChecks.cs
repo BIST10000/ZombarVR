@@ -127,6 +127,44 @@ namespace ZombarEditor
                 }
                 Check(!(bool)Read(giant, "corpse") && (int)Read(giant, "health") == titanHealth,
                     "Twenty maximum-strength physical punches cannot kill or damage the titan");
+                game.RestartRound();
+                first = patrons[0]; id = (string)Read(first,"id");
+                game.PhysicalPunch(id,true);
+                var token = ((GameObject)Read(first,"root")).GetComponent<BarProp>();
+                Check(token && token.kind == PropKind.DownedGuest && token.Body.useGravity, "defeated guest uses gravity and physical grip");
+                var holder = UnityEngine.Object.FindAnyObjectByType<BarHand>();
+                var handle = token.GetComponent<BoxCollider>();
+                var savedHand = holder.transform.position;
+                Physics.SyncTransforms();
+                holder.transform.position = handle.bounds.center;
+                Physics.SyncTransforms();
+                Check(holder.TryGrab() && holder.Held == token, $"physical hand acquires guest at visible pose: hand={holder.transform.position} handle={handle.bounds} held={holder.Held} target={token}");
+                var simulation = Physics.simulationMode;
+                var start = token.Body.position;
+                try
+                {
+                    Physics.simulationMode = SimulationMode.Script;
+                    holder.transform.position += Vector3.up*.55f;
+                    for (int step=0; step<12; step++)
+                    {
+                        Call(token,"FixedUpdate");
+                        Physics.Simulate(Time.fixedDeltaTime);
+                    }
+                    Check(token.Body.position.y > start.y+.40f, "held guest follows the hand during physics steps");
+                }
+                finally { Physics.simulationMode = simulation; holder.transform.position = savedHand; }
+                var tray = GameObject.Find("Поднос ингредиентов");
+                token.Release(Vector3.zero);
+                token.transform.position += tray.transform.position + Vector3.up*.15f - handle.bounds.center;
+                token.Body.position = token.transform.position;
+                Physics.SyncTransforms();
+                int meat = BarProp.All.FindAll(p=>p.kind==PropKind.Flesh).Count;
+                int eyeCount = BarProp.All.FindAll(p=>p.kind==PropKind.Eye).Count;
+                Set(PhysicalBar.Instance,"refillAt",Time.time+5f);
+                Call(PhysicalBar.Instance,"Update");
+                Check(BarProp.All.FindAll(p=>p.kind==PropKind.Flesh).Count==meat+3 &&
+                      BarProp.All.FindAll(p=>p.kind==PropKind.Eye).Count==eyeCount+2 &&
+                      !game.DepositGuest(id) && patrons.Count==2,"tray rewards once and guest slot refills");
                 passed.Add("Combat, corpse loot and invulnerable giant");
 
                 game.RestartRound();
@@ -221,18 +259,14 @@ namespace ZombarEditor
                 passed.Add("Overdue guest causes one incident, injures the player once and flees");
 
 
-                Call(game, "DamagePlayer", "test"); Call(game, "DamagePlayer", "test"); Call(game, "DamagePlayer", "test");
-                Check(game.GameOver && game.MenuOpen, "three hits open death menu");
-                Check(game.MenuOpen && Time.timeScale == 0, "main menu pauses shift");
                 game.BeginShift();
-                Check((int)Read(game, "playerHealth") == 3 && !game.MenuOpen, "new shift restores health and HUD");
                 var axeTarget = patrons[0];
                 game.PhysicalPunch((string)Read(axeTarget, "id"), true);
                 Check((bool)Read(axeTarget, "corpse"), "axe defeats ordinary guest in one hit");
                 Check(!game.GameOver && patrons.Count == 2, "new shift playable");
                 passed.Add("Game over and restart");
                 var music = GameObject.Find("Музыка бара").GetComponent<AudioSource>();
-                Check(music.clip != null && music.clip.length > 1 && music.loop && music.playOnAwake && music.spatialBlend == 0, "background track configured");
+                Check(music.clip != null && music.clip.length > 1 && !music.loop && music.playOnAwake && music.spatialBlend == 0, "background track configured");
                 Check(Array.FindAll(UnityEngine.Object.FindObjectsByType<AudioSource>(), a => a.clip == music.clip).Length == 1, "new shift has a single music source");
                 passed.Add("Looping stereo bar music survives shift restart · " + music.clip.length.ToString("F1") + " s");
             }

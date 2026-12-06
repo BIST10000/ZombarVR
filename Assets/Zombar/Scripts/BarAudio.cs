@@ -9,6 +9,29 @@ namespace Zombar
         private readonly Dictionary<string, AudioClip> clips = new Dictionary<string, AudioClip>();
         private AudioSource source;
 
+        private AudioSource music;
+        private AudioClip[] playlist;
+        private int track;
+        private void Start()
+        {
+            music = GameObject.Find("Музыка бара")?.GetComponent<AudioSource>();
+            if (!music) return;
+            var tracks = new List<AudioClip>();
+            if (music.clip) tracks.Add(music.clip);
+            tracks.AddRange(Resources.Load<ShiftMusic>("ShiftMusic").background);
+            tracks.AddRange(Resources.LoadAll<AudioClip>("BarMusic"));
+            playlist = tracks.ToArray();
+            music.loop = playlist.Length == 1;
+            track = Random.Range(0, playlist.Length);
+            music.clip = playlist[track];
+            music.Play();
+        }
+        private void Update()
+        {
+            if (!music || playlist.Length < 2 || music.isPlaying || !Application.isFocused) return;
+            track = (track+1)%playlist.Length;
+            music.clip = playlist[track]; music.Play();
+        }
         private void Awake()
         {
             Instance = this;
@@ -24,6 +47,13 @@ namespace Zombar
             clips["buy"] = Tone(420f, 980f, 0.25f, false);
         }
 
+        public static AudioSource AttachLoop(GameObject owner, string cue)
+        {
+            var loop = owner.AddComponent<AudioSource>();
+            loop.clip = Resources.Load<AudioClip>("BarSounds/"+cue);
+            loop.loop = true; loop.volume = .45f; loop.Play();
+            return loop;
+        }
         public static void Play(string cue)
         {
             if (Instance == null || !Instance.clips.ContainsKey(cue)) return;

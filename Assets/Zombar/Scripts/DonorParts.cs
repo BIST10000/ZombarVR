@@ -38,6 +38,20 @@ namespace Zombar
             box.size = Vector3.one * .12f;
             eye.GetComponent<BoxCollider>().center = Vector3.zero;
             eye.GetComponent<BoxCollider>().size = Vector3.one * .045f;
+            var visual = eye.transform.Find("Donor eye");
+            if (visual)
+            {
+                visual.localPosition = Vector3.zero;
+                var renderers = visual.GetComponentsInChildren<Renderer>();
+                if (renderers.Length > 0)
+                {
+                    var bounds = renderers[0].bounds;
+                    foreach (var renderer in renderers) bounds.Encapsulate(renderer.bounds);
+                    visual.position += eye.transform.position - bounds.center;
+                }
+            }
+            eye.Body.interpolation = RigidbodyInterpolation.None;
+            eye.transform.SetParent(head,true);
             LateUpdate();
         }
 
@@ -77,6 +91,7 @@ namespace Zombar
         {
             if (!wrist) return;
             Follow(arm, wrist.position, wrist.rotation);
+            if (!eye.IsHeld && eye.transform.parent != head) eye.transform.SetParent(head,true);
             Follow(eye, head.TransformPoint(eyeOffset), head.rotation);
         }
 

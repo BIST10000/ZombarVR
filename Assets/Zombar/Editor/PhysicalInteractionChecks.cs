@@ -30,7 +30,7 @@ namespace ZombarEditor
             arm.transform.position += Vector3.forward * .28f;
             bar.SendMessage("Update");
             var item = hand.Held;
-            Check(item && item.kind == PropKind.Flesh, "detached arm stays in the hand");
+            Check(item && item.kind == PropKind.DonorArm, "detached arm stays in the hand");
             Check(item.GetComponentsInChildren<MeshFilter>().Any(f => f.sharedMesh.GetIndexCount(0) > 0),
                 "detached arm contains donor geometry");
             Check(skins.Where((r,i) => r.sharedMesh != original[i]).Any(), "donor mesh changes while arm is absent");
@@ -40,8 +40,11 @@ namespace ZombarEditor
             regrow.MoveNext();
             Check(skins.Select(r => r.sharedMesh).SequenceEqual(original), "regeneration restores original donor mesh");
             item.Release(Vector3.zero);
-            item.gameObject.SetActive(false);
-            UnityEngine.Object.Destroy(item.gameObject);
+            int stock = BarProp.All.Count(p => p.kind == PropKind.Flesh);
+            item.transform.position = GameObject.Find("Поднос ингредиентов").transform.position + Vector3.up*.08f;
+            bar.SendMessage("Update");
+            int portions = BarProp.All.Count(p => p.kind == PropKind.Flesh) - stock;
+            Check(!item.gameObject.activeSelf && portions >= 1 && portions <= 2, "tray exchanges one arm for one or two portions");
         }
         public static string Run()
         {

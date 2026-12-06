@@ -11,10 +11,11 @@ namespace Zombar
         {
             if (order < 0) return null;
             foreach (var patron in All)
-                if (patron != null && !patron.Chasing && !patron.Dining && !patron.Defeated && !patron.Approaching && patron.order == order)
+                if (patron != null && patron.AcceptsOrders && patron.order == order)
                     return patron;
             return null;
         }
+        public bool AcceptsOrders => !Chasing && !Dining && !Defeated && !Approaching;
         public string id;
         public bool giant;
         public int order;
@@ -24,6 +25,10 @@ namespace Zombar
         public void Enter(Vector3 place, bool walk)
         {
             destination = place;
+            var counter = GameObject.Find("CC0 Environment/Counter");
+            clearance = counter && counter.TryGetComponent<BoxCollider>(out var box)
+                ? box.bounds : new Bounds(new Vector3(0,.6f,-.22f), new Vector3(5.3f,1.2f,1.2f));
+            clearance.Expand(2f * (giant ? .56f : .33f));
             Approaching = walk;
             if (walk) transform.position = place + Vector3.forward * 3.8f;
             var body = gameObject.AddComponent<CapsuleCollider>();
@@ -36,8 +41,6 @@ namespace Zombar
         private Animator animator;
         private float harvest;
         private bool harvested;
-        private Vector3 originalPosition;
-        private Quaternion originalRotation;
 
         private void OnEnable() { if (!All.Contains(this)) All.Add(this); }
         private void OnDisable() { All.Remove(this); }
@@ -45,8 +48,6 @@ namespace Zombar
         {
             animator = GetComponentInChildren<Animator>();
             previousFootPosition = transform.position;
-            originalPosition = transform.position;
-            originalRotation = transform.rotation;
         }
         public Vector3 ReceivePosition => chasing ? transform.position + Vector3.up * 1.3f : new Vector3(transform.position.x, 1.3f, 0.05f);
         public bool IntersectsStrike(Vector3 from, Vector3 to)
@@ -61,11 +62,42 @@ namespace Zombar
         public void SetAngry(bool angry) { chasing = angry; if (angry) Approaching = false; if (animator != null) animator.SetBool("Angry", angry); }
         public void Defeat()
         {
+            if (Defeated || giant) return;
             Defeated = true;
+            chasing = Approaching = false;
+            // Sample the final pose to put the handle on the visible guest, even for
+            // clips whose hips travel away from the prefab origin during the fall.
+            animator = GetComponentInChildren<Animator>();
+            animator.SetBool("Dead", true);
+            animator.Play("Base Layer.Dead", 0, 1f);
+            animator.Update(0f);
+            animator.enabled = false;
+            var bounds = new Bounds();
+            bool first = true;
+            var sample = new Mesh();
+            foreach (var skin in GetComponentsInChildren<SkinnedMeshRenderer>())
+            {
+                skin.BakeMesh(sample);
+                foreach (var point in sample.vertices)
+                {
+                    var local = transform.InverseTransformPoint(skin.transform.TransformPoint(point));
+                    if (first) { bounds = new Bounds(local,Vector3.zero); first = false; }
+                    else bounds.Encapsulate(local);
+                }
+            }
+            Destroy(sample);
+            GetComponent<CapsuleCollider>().enabled = false;
+            var handle = gameObject.AddComponent<BoxCollider>();
+            handle.center = bounds.center;
+            handle.size = Vector3.Max(bounds.size,Vector3.one*.12f);
+            var body = gameObject.AddComponent<Rigidbody>();
+            body.mass = 4;
+            body.constraints = RigidbodyConstraints.FreezeRotation;
+            body.position += Vector3.up * Mathf.Max(0,.015f-handle.bounds.min.y);
+            var prop = gameObject.AddComponent<BarProp>();
+            prop.kind = PropKind.DownedGuest;
+            prop.label = "Поднесите гостя к подносу ингредиентов";
             previousFootPosition = transform.position;
-            originalPosition = transform.position;
-            originalRotation = transform.rotation;
-            if (animator != null) animator.SetBool("Dead", true);
         }
         public void Cut(float distance)
         {
@@ -84,23 +116,61 @@ namespace Zombar
         private bool walking;
         private float seatX;
         private Transform drink;
-        public bool WithinReach => Camera.main && Vector2.Distance(new Vector2(transform.position.x,transform.position.z),
-            new Vector2(Camera.main.transform.position.x,Camera.main.transform.position.z)) < (giant ? 1.05f : .72f);
+        private Bounds clearance;
+
+        private Vector3 RouteAroundCounter(Vector3 target)
+        {
+            Vector3 pos = transform.position;
+            target.y = pos.y;
+            float left = clearance.min.x, right = clearance.max.x;
+            float front = clearance.max.z, back = clearance.min.z;
+            // Keep the approach on the customer's side until the whole body clears the end.
+            bool toBar = target.z < clearance.center.z;
+            float near = toBar ? front : back;
+            float far = toBar ? back : front;
+            if (target.x > left && target.x < right)
+                target.z = toBar ? Mathf.Min(target.z, back) : Mathf.Max(target.z, front);
+            if (toBar ? pos.z <= back : pos.z >= front) return target;
+            if (pos.x <= left || pos.x >= right)
+            {
+                if (pos.x <= left && target.x <= left || pos.x >= right && target.x >= right)
+                    return target;
+                return new Vector3(pos.x, pos.y, far);
+            }
+            float aisle = pos.x < clearance.center.x ? left - .08f : right + .08f;
+            if (toBar ? pos.z < front : pos.z > back)
+                return new Vector3(pos.x, pos.y, near);
+            return new Vector3(aisle, pos.y, near);
+        }
+
+        public bool WithinReach
+        {
+            get
+            {
+                if (!Camera.main) return false;
+                var player = Camera.main.transform.position;
+                var pos = transform.position;
+                player.y = pos.y;
+                return Vector3.Distance(pos, player) < (giant ? 1.05f : .72f)
+                    && Vector3.Distance(pos, RouteAroundCounter(player)) < (giant ? 1.05f : .72f);
+            }
+        }
         public void LeaveBar()
         {
             Dining = true;
-            chasing = Approaching = false;
+            SetAngry(false);
+            Approaching = false;
             order = -1;
             StartCoroutine(ExitHall());
         }
         private System.Collections.IEnumerator ExitHall()
         {
-            if (transform.position.z < .4f)
+            var hall = new Vector3(transform.position.x, 0, 3.9f);
+            while (transform.position.z < 3.85f)
             {
-                float aisle = destination.x < 0 ? -3.22f : 3.22f;
-                while (!Walk(new Vector3(aisle,0,transform.position.z),1.9f)) yield return null;
+                Walk(RouteAroundCounter(hall), 1.9f);
+                yield return null;
             }
-            while (!Walk(new Vector3(transform.position.x,0,3.9f),1.5f)) yield return null;
             while (!Walk(new Vector3(5.45f,0,5.72f),1.5f)) yield return null;
             Destroy(gameObject);
         }
@@ -117,7 +187,7 @@ namespace Zombar
         {
             target.y = transform.position.y;
             var delta = target-transform.position;
-            if (delta.sqrMagnitude < .0025f) return true;
+            if (delta.sqrMagnitude < .0025f) { transform.position = target; return true; }
             transform.rotation = Quaternion.RotateTowards(transform.rotation,Quaternion.LookRotation(-delta),Time.deltaTime*230);
             transform.position = Vector3.MoveTowards(transform.position,target,speed*Time.deltaTime);
             return false;
@@ -159,6 +229,7 @@ namespace Zombar
         }
         private void LateUpdate()
         {
+            if (Defeated) return;
             float distance = Vector3.Distance(previousFootPosition, transform.position);
             previousFootPosition = transform.position;
             bool moving = distance > .00001f && !seated && !Defeated;
@@ -186,22 +257,13 @@ namespace Zombar
             if (Dining) return;
             if (chasing && !Defeated && Camera.main && !WithinReach)
             {
-                var target=Camera.main.transform.position;
-                var pos=transform.position;
-                float aisle=destination.x < 0 ? -3.22f : 3.22f;
-                if (pos.z > -1.25f && target.z < -.65f)
-                    target = pos.z > .42f && Mathf.Abs(pos.x-aisle) > .08f ? new Vector3(aisle,0,.55f) : new Vector3(aisle,0,-1.38f);
+                var target = RouteAroundCounter(Camera.main.transform.position);
                 Walk(target,giant ? .95f : 1.55f);
             }
             else if (Approaching && !Defeated)
             {
                 transform.position = Vector3.MoveTowards(transform.position, destination, Time.deltaTime * (giant ? .62f : .9f));
                 Approaching = transform.position != destination;
-            }
-            if (Defeated)
-            {
-                transform.rotation = Quaternion.Slerp(transform.rotation, originalRotation * Quaternion.Euler(-65, 0, 10), Time.deltaTime * 3f);
-                transform.position = Vector3.Lerp(transform.position, originalPosition + Vector3.up * .45f, Time.deltaTime * 2f);
             }
         }
     }

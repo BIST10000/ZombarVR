@@ -5,14 +5,21 @@ namespace Zombar
     // World-space UI is visible in both stereo eyes and in the desktop preview.
     public sealed class BarHud : MonoBehaviour
     {
-        private GameObject menu, overlay, wall;
+        private GameObject menu, overlay;
         private RectTransform primary, secondary, quieter, louder;
         private UnityEngine.UI.Text volume;
         private bool stickHeld;
         private void Start()
         {
             AudioListener.volume = PlayerPrefs.GetInt("MasterVolume", 10) / 10f;
-            if (gameObject.scene.name == "MainMenu") ShowMenu(Camera.main, true);
+            if (gameObject.scene.name == "Death")
+            {
+                var sound = gameObject.AddComponent<AudioSource>();
+                sound.playOnAwake = false;
+                sound.PlayOneShot(Resources.Load<ShiftMusic>("ShiftMusic").gameOver);
+            }
+            if (gameObject.scene.name == "MainMenu" || gameObject.scene.name == "Death")
+                ShowMenu(Camera.main, gameObject.scene.name == "MainMenu");
         }
         private void ChangeVolume(int delta)
         {
@@ -24,7 +31,32 @@ namespace Zombar
         }
         private Camera menuCamera;
         private bool mainMenu, triggerHeld;
-        private UnityEngine.UI.Text balance, vitality;
+        private UnityEngine.UI.RawImage corners, damageEdges;
+        private int currentHealth = 3;
+
+        private void CreateStatusVisuals(Camera camera)
+        {
+            var layer = new GameObject("Сигналы по краям",typeof(RectTransform),typeof(Canvas));
+            layer.transform.SetParent(camera.transform,false);
+            var canvas = layer.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceCamera;
+            canvas.worldCamera = camera;
+            canvas.planeDistance = camera.nearClipPlane + .02f;
+            canvas.sortingOrder = -10;
+            var image = new GameObject("Свечение",typeof(RectTransform),typeof(UnityEngine.UI.RawImage));
+            corners = image.GetComponent<UnityEngine.UI.RawImage>();
+            corners.rectTransform.SetParent(layer.transform,false);
+            corners.rectTransform.anchorMin = Vector2.zero; corners.rectTransform.anchorMax = Vector2.one;
+            corners.rectTransform.offsetMin = corners.rectTransform.offsetMax = Vector2.zero;
+            corners.texture = Resources.Load<Texture2D>("PhysicalBar/CornerGlow");
+            corners.raycastTarget = false;
+            corners.color = Color.clear;
+            damageEdges = Instantiate(corners, layer.transform, false);
+            damageEdges.name = "Красное свечение по бокам";
+            // Stretch the bottom row of the corner gradient vertically.
+            float row = .5f / corners.texture.height;
+            damageEdges.uvRect = new Rect(0f, row, 1f, 0f);
+        }
 
         public void ShowMenu(Camera camera, bool main)
         {
@@ -32,7 +64,7 @@ namespace Zombar
             mainMenu = main;
             menuCamera = camera;
             if (overlay) overlay.SetActive(false);
-            if (wall) wall.SetActive(false);
+
             menu = new GameObject("Меню смены", typeof(RectTransform), typeof(Canvas));
             menu.transform.SetParent(camera.transform, false);
             menu.transform.localPosition = Vector3.forward * 1.15f;
@@ -41,9 +73,9 @@ namespace Zombar
             canvas.renderMode = RenderMode.WorldSpace;
             canvas.worldCamera = camera;
             var title = Label(menu.transform, "Заголовок", Vector2.up * 85, new Vector2(560, 92), 42);
-            title.text = main ? "НЕКРО-ПАБ" : "Вы погибли";
+            title.text = main ? "НЕКРО-ПАБ" : "Бармена съели";
             title.font = Resources.Load<Font>("Fonts/DejaVuSerif-Bold");
-            primary = MenuChoice(main ? "Начать смену" : "Повторить", -12);
+            primary = MenuChoice(main ? "Начать смену" : "Начать заново", -12);
             secondary = main ? null : MenuChoice("В главное меню", -76);
             if (main)
             {
@@ -72,7 +104,7 @@ namespace Zombar
         {
             if (menu) { menu.SetActive(false); Destroy(menu); menu = null; }
             if (overlay) overlay.SetActive(true);
-            if (wall) wall.SetActive(true);
+
         }
 
         private void ReadMenu()
@@ -82,9 +114,11 @@ namespace Zombar
             var device = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(UnityEngine.XR.XRNode.RightHand);
             device.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primaryButton, out bool a);
             device.TryGetFeatureValue(UnityEngine.XR.CommonUsages.secondaryButton, out bool b);
-            bool start = a && !triggerHeld || keyboard != null && keyboard.enterKey.wasPressedThisFrame;
-            bool back = b && !triggerHeld || keyboard != null && keyboard.escapeKey.wasPressedThisFrame;
-            triggerHeld = a || b;
+            bool confirm = a || keyboard?.enterKey.isPressed == true;
+            bool cancel = b || keyboard?.escapeKey.isPressed == true;
+            bool start = confirm && !triggerHeld;
+            bool back = cancel && !triggerHeld;
+            triggerHeld = confirm || cancel;
             if (mainMenu)
             {
                 device.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primary2DAxis, out Vector2 stick);
@@ -100,25 +134,13 @@ namespace Zombar
                 start |= RectTransformUtility.RectangleContainsScreenPoint(primary, point, menuCamera);
                 back |= secondary && RectTransformUtility.RectangleContainsScreenPoint(secondary, point, menuCamera);
             }
-            if (start && mainMenu) UnityEngine.SceneManagement.SceneManager.LoadScene("ZombieBar");
-            else if (start) ZombieBarGame.Instance.BeginShift();
-            else if (!mainMenu && back) ZombieBarGame.Instance.SetMenu(true);
+            if (start) UnityEngine.SceneManagement.SceneManager.LoadScene("ZombieBar");
+
+            else if (!mainMenu && back) UnityEngine.SceneManagement.SceneManager.LoadScene("MainMenu");
         }
-        public void SetMoney(int value,int health,int guard,int policy,int delivery,int merchant)
-        {
-            vitality.text = $"ХП  {health} / 3";
-            vitality.color = health <= 1 ? new Color32(255, 108, 92, 255) : new Color32(240, 218, 180, 255);
-            balance.text = $"{value} ЖЕТОНОВ\nОхрана {guard}   •   Полис {policy}   •   Курьер {delivery/60}:{delivery%60:00}" +
-                (merchant > 0 ? $"\nТорговец у стойки {merchant/60}:{merchant%60:00}" : "");
-        }
-        private UnityEngine.UI.Text status;
+        public void SetHealth(int health) => currentHealth = health;
         private UnityEngine.UI.Text message;
-        private UnityEngine.UI.Text hint;
         private float messageUntil;
-        private UnityEngine.UI.Text ticketTitle, ticketRecipe, ticketAction, ticketStation;
-        private RectTransform ticket;
-        private UnityEngine.UI.Text ticketStages;
-        private int displayedStage = int.MinValue;
 
         public void Initialize(Camera camera)
         {
@@ -131,63 +153,9 @@ namespace Zombar
             canvas.renderMode = RenderMode.WorldSpace;
             canvas.worldCamera = camera;
             root.GetComponent<RectTransform>().sizeDelta = new Vector2(1000, 650);
-            vitality = Label(root.transform, "Здоровье", new Vector2(-270,-230), new Vector2(158,55), 28);
-            balance = Label(root.transform,"Кошелёк",new Vector2(270, -230),new Vector2(445,100),21);
-            balance.color = new Color32(236,192,122,255);
-            status = Label(root.transform, "Смена", new Vector2(0, 240), new Vector2(960, 175), 23);
-            status.resizeTextForBestFit = true;
-            status.resizeTextMinSize = 16;
-            status.resizeTextMaxSize = 23;
-            var ledger = new GameObject("Счёт и запасы на стене", typeof(RectTransform), typeof(Canvas));
-            wall = ledger;
-            ledger.GetComponent<Canvas>().renderMode = RenderMode.WorldSpace;
-            ledger.GetComponent<Canvas>().worldCamera = camera;
-            ledger.transform.position = new Vector3(0, 2.5f, 1.6f);
-            ledger.transform.localScale = Vector3.one * 0.0015f;
-            var panel = status.transform.parent.GetComponent<RectTransform>();
-            panel.SetParent(ledger.transform, false);
-            panel.anchoredPosition = Vector2.zero;
-            var slip = new GameObject("Чек заказа", typeof(RectTransform), typeof(UnityEngine.UI.RawImage));
-            ticket = slip.GetComponent<RectTransform>();
-            ticket.SetParent(root.transform, false);
-            ticket.anchoredPosition = new Vector2(-555, 376);
-            ticket.sizeDelta = new Vector2(500, 246);
-            var paper = slip.GetComponent<UnityEngine.UI.RawImage>();
-            paper.texture = Resources.Load<Texture2D>("PhysicalBar/OrderSlip");
-            paper.raycastTarget = false;
-            var ink = new Color32(246, 237, 215, 255);
-            var stamp = new Color32(236, 192, 122, 255);
-            ticketStation = SlipLine("Место подачи", 8, 27, 19, stamp, FontStyle.Bold);
-            ticketTitle = SlipLine("Коктейль", 45, 49, 40, ink, FontStyle.Bold);
-            ticketRecipe = SlipLine("Состав", 100, 34, 27, ink, FontStyle.Normal);
-            ticketAction = SlipLine("Следующее действие", 176, 59, 24, stamp, FontStyle.Bold);
-            ticketStages = SlipLine("Стадия заказа", 146, 26, 18, ink, FontStyle.Bold);
+            CreateStatusVisuals(camera);
             message = Label(root.transform, "Событие", new Vector2(0, -360), new Vector2(770, 83), 25);
             message.color = new Color(1f, 0.82f, 0.46f);
-            hint = Label(root.transform, "Действие", new Vector2(0, -444), new Vector2(870, 62), 21);
-        }
-
-        private UnityEngine.UI.Text SlipLine(string name, int top, int height, int size, Color tint, FontStyle style)
-        {
-            var obj = new GameObject(name, typeof(RectTransform), typeof(UnityEngine.UI.Text));
-            var rect = obj.GetComponent<RectTransform>();
-            rect.SetParent(ticket, false);
-            rect.anchorMin = new Vector2(0,1);
-            rect.anchorMax = Vector2.one;
-            rect.pivot = new Vector2(.5f,1);
-            rect.sizeDelta = new Vector2(-42,height);
-            rect.anchoredPosition = new Vector2(0,-top);
-            var line = obj.GetComponent<UnityEngine.UI.Text>();
-            line.font = Resources.Load<Font>("Fonts/DejaVuSansMono");
-            line.fontSize = size;
-            line.fontStyle = style;
-            line.color = tint;
-            line.alignment = TextAnchor.MiddleLeft;
-            line.raycastTarget = false;
-            line.resizeTextForBestFit = true;
-            line.resizeTextMinSize = size - 5;
-            line.resizeTextMaxSize = size;
-            return line;
         }
 
         private static UnityEngine.UI.Text Label(Transform parent, string name, Vector2 position, Vector2 size, int fontSize)
@@ -216,22 +184,6 @@ namespace Zombar
             return text;
         }
 
-        public void SetWorkflow(string station, string title, string recipe, string action, int stage)
-        {
-            if (ticket == null) return;
-            if (ticketStation.text != station) ticketStation.text = station;
-            if (ticketTitle.text != title) ticketTitle.text = title;
-            if (ticketRecipe.text != recipe) ticketRecipe.text = recipe;
-            if (ticketAction.text != action) ticketAction.text = action;
-            if (displayedStage == stage) return;
-            displayedStage = stage;
-            if (stage < 0) { ticketStages.text = ""; return; }
-            const string muted = "#A8B4B0";
-            const string active = "#FFE0A1";
-            ticketStages.text = $"<color={(stage==0?active:muted)}>Состав</color>   ›   <color={(stage==1?active:muted)}>Миксер</color>   ›   <color={(stage==2?active:muted)}>Подача</color>";
-        }
-        public void SetStatus(string value) { if (status != null) status.text = value; }
-        public void SetHint(string value) { if (hint != null) hint.text = value; }
         public void Notify(string value)
         {
             if (message == null) return;
@@ -241,7 +193,18 @@ namespace Zombar
         private void Update()
         {
             if (menu) { ReadMenu(); return; }
-            if (hint != null) hint.transform.parent.gameObject.SetActive(Time.timeSinceLevelLoad < 12f);
+            var game = ZombieBarGame.Instance;
+            if (corners && game)
+            {
+                Color glow = Color.clear;
+                if (game.FloodActive) glow += new Color(.12f,.58f,1f,.32f);
+                if (game.FireActive) glow += new Color(1f,.32f,.03f,.32f);
+                float intensity = currentHealth >= 3 ? 0f : currentHealth == 2
+                    ? .29f + .07f * Mathf.Sin(Time.time * 3f)
+                    : .65f + .21f * Mathf.Sin(Time.time * 6f);
+                damageEdges.color = new Color(1f, .035f, .04f, intensity);
+                corners.color = glow;
+            }
             if (message != null) message.transform.parent.gameObject.SetActive(Time.unscaledTime < messageUntil);
         }
     }

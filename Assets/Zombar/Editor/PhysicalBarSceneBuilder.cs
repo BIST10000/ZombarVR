@@ -61,7 +61,7 @@ namespace ZombarEditor
             AddRecipeCard(workbench.transform);
             ApplyAtmosphere(workbench.transform);
             EditorSceneManager.SaveScene(scene);
-            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene("Assets/Scenes/MainMenu.unity", true), new EditorBuildSettingsScene(scene.path, true) };
+            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene("Assets/Scenes/MainMenu.unity", true), new EditorBuildSettingsScene(scene.path, true), new EditorBuildSettingsScene("Assets/Scenes/Death.unity", true) };
             AssetDatabase.SaveAssets();
             File.WriteAllText("Builds/Validation/physical-scene.txt", "Physical bar built. No BarTarget buttons remain.\n" +
                 "Characters: Adobe Mixamo; environment: imported CC0 models.\nProps: " + UnityEngine.Object.FindObjectsByType<BarProp>().Length);

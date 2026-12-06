@@ -42,7 +42,7 @@ namespace ZombarEditor
                 PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone,ScriptingImplementation.Mono2x);
                 AssetDatabase.SaveAssets();
                 var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions {
-                    scenes = new[] { "Assets/Scenes/MainMenu.unity", "Assets/Scenes/ZombieBar.unity" },
+                    scenes = new[] { "Assets/Scenes/MainMenu.unity", "Assets/Scenes/ZombieBar.unity", "Assets/Scenes/Death.unity" },
                     locationPathName = output + "/NecroPub.exe",
                     target = BuildTarget.StandaloneWindows64,
                     options = BuildOptions.Development

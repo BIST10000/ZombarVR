@@ -20,7 +20,7 @@ namespace ZombarEditor
             EditorSceneManager.SaveScene(scene, "Assets/Scenes/MainMenu.unity");
             EditorBuildSettings.scenes = new[] {
                 new EditorBuildSettingsScene(scene.path, true),
-                new EditorBuildSettingsScene("Assets/Scenes/ZombieBar.unity", true)
+                new EditorBuildSettingsScene("Assets/Scenes/ZombieBar.unity", true), new EditorBuildSettingsScene("Assets/Scenes/Death.unity", true)
             };
         }
     }
